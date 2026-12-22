@@ -1,0 +1,2274 @@
+# -*- coding: utf-8 -*-
+"""WhatsApp Focus Walker 0.6.0 - an NVDA add-on for WhatsApp Desktop.
+
+Simple website-like navigation using just Arrow keys, Tab, Enter, Space, and Escape:
+- Down / Up Arrow: read chat list, or step through message parts (text, Play, Download,
+  slider, menu, checkbox) and move to the next / previous message.
+- Right / Left Arrow: enter chat or move between parts; Left on part 1 goes back out
+  to the chat list (on sliders, Left/Right seek normally).
+- Tab / Shift+Tab: jump cleanly between Chat List, Messages, and Message Box.
+- Enter / Space: open chat, activate focused button (Play/Download/Read more/link),
+  or expand Read more & open full message in a reading window.
+- Insert+Space (NVDA+Space) / Shift+Enter: open context menu / More options (Reply,
+  Forward, Star, Delete, Download, chat options).
+- Ctrl+Space / Ctrl+Shift+Enter: open Reactions list for the current message.
+- Shift+Space / Ctrl+Shift+S: Select or Unselect the current message (toggles checkbox
+  or opens menu -> Select automatically).
+- Escape: close menus/dialogs, or go back to Chat List from messages.
+
+All other shortcuts (F1-F11, Alt+D, etc.) remain available as OPTIONAL helpers.
+Browser Mode toggle inside WhatsApp is on NVDA+Shift+Space / F5 / Alt+B.
+Zero interference in any other app (Chrome, Edge, Notepad, Explorer, etc.).
+"""
+
+import ctypes
+import ctypes.wintypes as wt
+import os
+import re
+import threading
+import time
+
+import api
+import controlTypes
+import core
+import globalPluginHandler
+import ui
+from scriptHandler import script
+
+try:
+	import keyboardHandler
+except Exception:  # pragma: no cover
+	keyboardHandler = None
+
+try:
+	import speech
+except Exception:  # pragma: no cover
+	speech = None
+
+try:
+	import buildVersion
+except Exception:  # pragma: no cover
+	buildVersion = None
+
+CATEGORY = "WhatsApp Focus Walker"
+
+# Applications that must NEVER be treated as WhatsApp Desktop even if a tab or
+# document title contains the word "WhatsApp".
+EXCLUDED_APPS = frozenset((
+	"chrome",
+	"msedge",
+	"firefox",
+	"brave",
+	"opera",
+	"vivaldi",
+	"iexplore",
+	"safari",
+	"arc",
+	"explorer",
+	"notepad",
+	"notepad++",
+	"code",
+	"winword",
+	"excel",
+	"powerpnt",
+	"outlook",
+	"olk",
+	"teams",
+	"ms-teams",
+	"telegram",
+	"discord",
+	"slack",
+	"nvda",
+))
+
+# NVDA 2022.1+ Role enum names (with legacy fallbacks checked defensively).
+CONTROL_ROLES = (
+	"BUTTON",
+	"TOGGLEBUTTON",
+	"SPLITBUTTON",
+	"MENUBUTTON",
+	"SLIDER",
+	"LINK",
+	"MENUITEM",
+	"CHECKBOX",
+	"RADIOBUTTON",
+	"COMBOBOX",
+)
+MESSAGE_ROLES = ("LISTITEM", "ROW", "GROUPING", "GROUP", "TABLECELL", "TABLE_CELL", "TREEVIEWITEM")
+LIST_ROLES = ("LIST", "TABLE", "DATAGRID", "DATA_GRID")
+POPUP_ROLES = ("MENU", "MENUBAR", "POPUPMENU", "DIALOG", "COMBOBOX")
+EDIT_ROLES = ("EDITABLETEXT", "DOCUMENT")
+SPACE_PASSTHROUGH_ROLES = ("EDITABLETEXT", "DOCUMENT", "SLIDER", "CHECKBOX", "RADIOBUTTON", "COMBOBOX")
+UNNAMED_KEEP_ROLES = ("BUTTON", "TOGGLEBUTTON", "SPLITBUTTON", "SLIDER", "MENUBUTTON", "LINK", "CHECKBOX")
+
+DOWNLOAD_WORDS = ("download", "save", "डाउनलोड", "सेव", "सहेज", "सुरक्षित")
+MENU_WORDS = ("menu", "options", "more", "context", "मेनू", "विकल्प", "और विकल्प")
+REACT_WORDS = ("react", "reaction", "add reaction", "emoji", "प्रतिक्रिया", "रिएक्ट", "इमोजी")
+SELECT_WORDS = ("select message", "select messages", "unselect", "deselect", "select", "चुनें", "सेलेक्ट", "चयन")
+READ_MORE_WORDS = ("read more", "अधिक पढ़ें", "और पढ़ें", "पूरा पढ़ें")
+MESSAGE_FIELD_WORDS = ("message", "type a message", "संदेश", "मैसेज")
+PLAY_WORDS = ("play", "pause", "voice message", "audio", "चलाएं", "रोकें", "वॉइस")
+
+# Repetitive WhatsApp Desktop usage hints stripped when silence_hints is enabled.
+_USAGE_HINT_PATTERNS = (
+	re.compile(
+		r"[,;.\-\s]*for more options,?\s*press\s+.*?(?:arrow|menu|enter|key|context)[^.]*\.?",
+		re.IGNORECASE,
+	),
+	re.compile(
+		r"[,;.\-\s]*press\s+(?:the\s+)?(?:left|right|up|down|context|shift\+f10|enter|space|applications)[^.]*?(?:options|menu|actions|open|reply|more)[^.]*\.?",
+		re.IGNORECASE,
+	),
+	re.compile(
+		r"[,;.\-\s]*to\s+(?:open|view|show)\s+(?:the\s+)?(?:context\s+)?(?:menu|more options)[^.]*\.?",
+		re.IGNORECASE,
+	),
+	re.compile(
+		r"[,;.\-\s]*use\s+(?:left|right|up|down)\s+arrow\s+(?:keys?\s+)?to\s+[^.]*\.?",
+		re.IGNORECASE,
+	),
+	re.compile(
+		r"[,;.\-\s]*अधिक\s+विकल्पों?\s+के\s+लिए[^.।]*[.।]?",
+		re.IGNORECASE,
+	),
+)
+
+TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
+
+HELP_TEXT = """WhatsApp Focus Walker 0.6.0 - Bilkul Aasan Guide
+
+=== Bas inhi keys se sab kuch chalayein (No shortcuts needed!) ===
+- Down / Up Arrow:
+    Chat list mein: agla / pichla chat.
+    Chat ke andar: message ka text, phir Play, Download, slider, menu, checkbox — ek-ek karke aage/peeche.
+- Right Arrow:
+    Chat list se chat ke messages mein jayein; message ke andar agle hisse par jayein (slider par aage badhayein).
+- Left Arrow:
+    Message ke pichle hisse par jayein; pehle hisse se wapas Chat list par bahar aayein (slider par peeche karein).
+- Tab / Shift+Tab:
+    Chat list <-> Messages <-> Message Box mein aasaani se aana-jaana.
+- Enter / Space:
+    Chat list mein: chat kholein.
+    Play / Download / Read more / button par: use chalu karein.
+    Message text par: Read more apne aap khol kar poora message reading window mein dikhaye.
+    Message box mein: normal Enter (bhejein) / Space.
+- Insert+Space (NVDA+Space) ya Shift+Enter:
+    Message ya chat ka Context Menu / More Options kholein (Reply, Forward, Star, Delete, Download...).
+- Ctrl+Space:
+    Message par Reaction emoji list kholein.
+- Shift+Space:
+    Message Select / Unselect karein (checkbox toggle, ya menu se Select mode khole).
+- Escape:
+    Menu/dialog band karein, ya messages se Chat list par wapas jayein.
+
+=== Optional Shortcuts (sirf pasand ho to use karein) ===
+- NVDA+Shift+Space / F5 / Alt+B: Asli Browser Mode (Browse Mode) ON/OFF karein.
+- F1: Aap kahan hain.
+- F2 / Alt+D: Message box.
+- F3 / Ctrl+R / Alt+Enter: Poora message reading window mein (Read more khol kar).
+- F4 / Alt+Shift+R: Poori chat reading window mein.
+- F6 / Alt+1: Chat list par wapas.
+- F7 / F8 / Alt+2: Pichla / agla hissa ya message.
+- F9: Saamne wale hisse par kaam (Play, Download, Open).
+- F10: Message ki file download karke clipboard par copy (Ctrl+V se paste).
+- Ctrl+C: Message text copy (edit box ke bahar).
+- Ctrl+Shift+Enter: Reaction list (Ctrl+Space ka optional shortcut).
+- Ctrl+Shift+S: Select / Unselect message (Shift+Space ka optional shortcut).
+- Ctrl+Shift+H: Repetitive usage hints ON/OFF.
+- Ctrl+F1 / Alt+Shift+H: Ye help window kholein.
+- F11: Diagnostic dump (Documents\\whatsapp-focus-dump.txt).
+
+Escape dabakar ye window band karein."""
+
+# Lowercase gesture identifier -> script method suffix (without "script_").
+_NAV_GESTURES = {
+	"kb:downarrow": "arrowDown",
+	"kb:uparrow": "arrowUp",
+	"kb:rightarrow": "arrowRight",
+	"kb:leftarrow": "arrowLeft",
+	"kb:enter": "smartEnter",
+	"kb:numpadenter": "smartEnter",
+	"kb:space": "smartSpace",
+	"kb:shift+enter": "messageMenu",
+	"kb:shift+numpadenter": "messageMenu",
+	"kb:tab": "smartTab",
+	"kb:shift+tab": "smartShiftTab",
+	"kb:escape": "smartEscape",
+	"kb:control+c": "copyMessageText",
+}
+
+_SHORTCUT_GESTURES = {
+	# Easy requested combos (work in both Focus Mode and Browse Mode inside WhatsApp)
+	"kb:nvda+space": "messageMenu",
+	"kb:control+space": "reactToMessage",
+	"kb:shift+space": "toggleSelectMessage",
+	"kb:control+shift+s": "toggleSelectMessage",
+	"kb:control+shift+enter": "reactToMessage",
+	"kb:control+shift+numpadenter": "reactToMessage",
+	"kb:nvda+shift+space": "toggleBrowserMode",
+	# Optional function / Alt shortcuts
+	"kb:f1": "whereAmI",
+	"kb:f2": "messageField",
+	"kb:alt+d": "messageField",
+	"kb:f3": "readMessage",
+	"kb:control+r": "readMessage",
+	"kb:alt+enter": "readMessage",
+	"kb:alt+numpadenter": "readMessage",
+	"kb:f4": "readChat",
+	"kb:alt+shift+r": "readChat",
+	"kb:f5": "toggleBrowserMode",
+	"kb:alt+b": "toggleBrowserMode",
+	"kb:f6": "backToChats",
+	"kb:alt+1": "backToChats",
+	"kb:f7": "previous",
+	"kb:f8": "next",
+	"kb:alt+2": "next",
+	"kb:f9": "activate",
+	"kb:f10": "copyFile",
+	"kb:f11": "dump",
+	"kb:control+shift+h": "toggleHints",
+	"kb:control+f1": "showHelp",
+	"kb:alt+shift+h": "showHelp",
+}
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _role(name):
+	try:
+		return getattr(controlTypes.Role, name, None)
+	except Exception:
+		return None
+
+
+def role_is(obj, *names):
+	if obj is None:
+		return False
+	try:
+		r = obj.role
+	except Exception:
+		return False
+	for n in names:
+		v = _role(n)
+		if v is not None and r == v:
+			return True
+	return False
+
+
+def role_text(obj):
+	if obj is None:
+		return ""
+	try:
+		r = obj.role
+	except Exception:
+		return ""
+	ds = getattr(r, "displayString", None)
+	if isinstance(ds, str) and ds:
+		return ds
+	try:
+		return controlTypes.roleLabels[r]
+	except Exception:
+		pass
+	try:
+		return str(r).split(".")[-1].replace("_", " ").lower()
+	except Exception:
+		return ""
+
+
+def _children(obj):
+	if obj is None:
+		return []
+	try:
+		return list(obj.children)
+	except Exception:
+		return []
+
+
+def _name(obj):
+	if obj is None:
+		return ""
+	try:
+		return (obj.name or "").strip()
+	except Exception:
+		return ""
+
+
+def _desc(obj):
+	if obj is None:
+		return ""
+	try:
+		return (obj.description or "").strip()
+	except Exception:
+		return ""
+
+
+def _value(obj):
+	if obj is None:
+		return ""
+	try:
+		v = obj.value
+	except Exception:
+		return ""
+	if v is None:
+		return ""
+	return str(v).strip()
+
+
+def _parent(obj):
+	if obj is None:
+		return None
+	try:
+		return obj.parent
+	except Exception:
+		return None
+
+
+def _next(obj):
+	if obj is None:
+		return None
+	try:
+		return obj.next
+	except Exception:
+		return None
+
+
+def _prev(obj):
+	if obj is None:
+		return None
+	try:
+		return obj.previous
+	except Exception:
+		return None
+
+
+def _location(obj):
+	if obj is None:
+		return None
+	try:
+		loc = obj.location
+		if loc is None:
+			return None
+		return tuple(loc)
+	except Exception:
+		return None
+
+
+def _app_name(obj):
+	if obj is None:
+		return ""
+	try:
+		return (obj.appModule.appName or "").strip().lower()
+	except Exception:
+		return ""
+
+
+def element_key(obj):
+	"""Stable identity key across distinct Python/COM wrappers for the same UIA node."""
+	if obj is None:
+		return None
+	try:
+		rid = getattr(obj, "UIAElement", None)
+		if rid is not None:
+			runtime_id = rid.GetRuntimeId()
+			if runtime_id:
+				return ("rid", tuple(runtime_id))
+	except Exception:
+		pass
+	try:
+		r = obj.role
+	except Exception:
+		r = None
+	return ("geom", r, _name(obj), _desc(obj), _location(obj))
+
+
+def same_element(a, b):
+	if a is b:
+		return True
+	if a is None or b is None:
+		return False
+	try:
+		if a == b:
+			return True
+	except Exception:
+		pass
+	try:
+		return (
+			a.role == b.role
+			and _name(a) == _name(b)
+			and _desc(a) == _desc(b)
+			and _location(a) == _location(b)
+		)
+	except Exception:
+		return False
+
+
+def strip_usage_hints(text):
+	"""Remove repetitive WhatsApp instruction phrases while preserving content/status."""
+	if not text:
+		return ""
+	out = text
+	for pat in _USAGE_HINT_PATTERNS:
+		out = pat.sub("", out)
+	out = re.sub(r"\s{2,}", " ", out)
+	out = re.sub(r"\s*,\s*,+", ", ", out)
+	out = out.strip(" ,;.")
+	return out or text.strip()
+
+
+def iter_descendants(obj, max_depth=4, cap=400):
+	stack = [(c, 1) for c in reversed(_children(obj))]
+	n = 0
+	while stack and n < cap:
+		node, depth = stack.pop()
+		n += 1
+		yield node, depth
+		if depth < max_depth:
+			for c in reversed(_children(node)):
+				stack.append((c, depth + 1))
+
+
+def is_ancestor_of(ancestor, obj):
+	if ancestor is None or obj is None:
+		return False
+	cur = obj
+	for _ in range(50):
+		if cur is None:
+			return False
+		if same_element(cur, ancestor):
+			return True
+		cur = _parent(cur)
+	return False
+
+
+def in_popup_or_dialog(obj):
+	cur = obj
+	for _ in range(14):
+		if cur is None:
+			return False
+		parent = _parent(cur)
+		if parent is None or role_is(parent, "DESKTOP"):
+			return False
+		if role_is(cur, *POPUP_ROLES):
+			return True
+		cur = parent
+	return False
+
+
+def name_matches(obj, words):
+	n = (_name(obj) + " " + _desc(obj)).lower().strip()
+	if not n:
+		return False
+	return any(w in n for w in words)
+
+
+def avg_name_len(kids):
+	names = [_name(k) for k in kids]
+	return sum(len(x) for x in names) / float(max(1, len(names)))
+
+
+def find_lists(foreground):
+	out = []
+	for node, _depth in iter_descendants(foreground, max_depth=12, cap=1200):
+		if role_is(node, *LIST_ROLES):
+			kids = _children(node)
+			if kids:
+				out.append((node, kids))
+	return out
+
+
+def classify_lists(foreground):
+	"""Return ((message_list, message_items), (chat_list, chat_items))."""
+	lists = find_lists(foreground)
+	if not lists:
+		return (None, []), (None, [])
+	if len(lists) == 1:
+		node, kids = lists[0]
+		# Single visible list: shorter labels are chats, longer text entries are messages.
+		if avg_name_len(kids) < 25:
+			return (None, []), (node, kids)
+		return (node, kids), (None, [])
+	lists.sort(key=lambda item: avg_name_len(item[1]), reverse=True)
+	return lists[0], lists[1]
+
+
+def selected_child(kids):
+	selected = getattr(controlTypes.State, "SELECTED", None)
+	if selected is None:
+		return None
+	for k in kids:
+		try:
+			if selected in k.states:
+				return k
+		except Exception:
+			pass
+	return None
+
+
+def find_editable(foreground):
+	fallback = None
+	for node, _depth in iter_descendants(foreground, max_depth=12, cap=1200):
+		if not role_is(node, "EDITABLETEXT"):
+			continue
+		if name_matches(node, MESSAGE_FIELD_WORDS):
+			return node
+		if fallback is None:
+			fallback = node
+	return fallback
+
+
+def find_button_by_words(obj, words, max_depth=5, cap=500):
+	for node, _depth in iter_descendants(obj, max_depth=max_depth, cap=cap):
+		if name_matches(node, words) and role_is(node, *CONTROL_ROLES):
+			return node
+	return None
+
+
+def is_checked(obj):
+	checked = getattr(controlTypes.State, "CHECKED", None)
+	if checked is None or obj is None:
+		return False
+	try:
+		return checked in obj.states
+	except Exception:
+		return False
+
+
+def find_checkbox(obj, max_depth=4, cap=300):
+	for node, _depth in iter_descendants(obj, max_depth=max_depth, cap=cap):
+		if role_is(node, "CHECKBOX"):
+			return node
+	return None
+
+
+def find_select_button(obj, max_depth=6, cap=600, prefer_menu=False):
+	"""Find 'Select' / 'Select messages' / 'Unselect' control without matching 'Select all'."""
+	fallback = None
+	for node, _depth in iter_descendants(obj, max_depth=max_depth, cap=cap):
+		if not role_is(node, *CONTROL_ROLES):
+			continue
+		label = (_name(node) + " " + _desc(node)).lower().strip()
+		if not label or "select all" in label or "सभी चुनें" in label:
+			continue
+		if not any(w in label for w in SELECT_WORDS):
+			continue
+		if prefer_menu and not role_is(node, "MENUITEM"):
+			if fallback is None:
+				fallback = node
+			continue
+		return node
+	return fallback
+
+
+def collect_controls(message, cap=16, include_unnamed=False):
+	"""Collect interactive controls inside one message, properly deduplicated."""
+	out = []
+	seen = set()
+	for node, _depth in iter_descendants(message, max_depth=4, cap=400):
+		if not role_is(node, *CONTROL_ROLES):
+			continue
+		if not (_name(node) or _desc(node)):
+			if not include_unnamed:
+				continue
+			if not role_is(node, *UNNAMED_KEEP_ROLES):
+				continue
+		key = element_key(node)
+		if key in seen:
+			continue
+		seen.add(key)
+		out.append(node)
+		if len(out) >= cap:
+			break
+	return out
+
+
+def looks_like_message(obj):
+	if obj is None:
+		return False
+	if role_is(obj, *MESSAGE_ROLES):
+		return True
+	if _name(obj) and collect_controls(obj, cap=1):
+		return True
+	return False
+
+
+def find_message_container(focus):
+	cur = focus
+	for _ in range(14):
+		if cur is None:
+			return None
+		if role_is(cur, "DESKTOP", "WINDOW"):
+			return None
+		if looks_like_message(cur):
+			return cur
+		cur = _parent(cur)
+	return None
+
+
+def next_message_after(container, forward=True):
+	cur = container
+	for _ in range(25):
+		cur = _next(cur) if forward else _prev(cur)
+		if cur is None:
+			return None
+		if _name(cur) or collect_controls(cur, cap=1):
+			return cur
+	return None
+
+
+def message_text(message, limit=4000, clean_hints=False):
+	parts = []
+	seen = set()
+	first = _name(message)
+	if clean_hints and first:
+		first = strip_usage_hints(first)
+	if first:
+		parts.append(first)
+		seen.add(first)
+	for node, _depth in iter_descendants(message, max_depth=3, cap=80):
+		if role_is(node, *CONTROL_ROLES):
+			continue
+		t = _name(node)
+		if clean_hints and t:
+			t = strip_usage_hints(t)
+		if not t or t in seen:
+			continue
+		seen.add(t)
+		parts.append(t)
+	return "\n".join(parts)[:limit]
+
+
+def clean_window_title(title):
+	t = (title or "").strip()
+	low = t.lower()
+	for suffix in (" - whatsapp", " | whatsapp", " – whatsapp", " — whatsapp"):
+		if low.endswith(suffix):
+			t = t[: -len(suffix)].strip()
+			break
+	if t.lower() in ("whatsapp", ""):
+		return ""
+	return t
+
+
+def sender_prefix(message_name):
+	if ":" in message_name:
+		head = message_name.split(":", 1)[0].strip()
+		if 0 < len(head) <= 40:
+			return head
+	return ""
+
+
+def header_candidates(fg, msg_node, msg_kids):
+	cands = []
+	t = clean_window_title(_name(fg))
+	if t:
+		cands.append(t)
+	for m in list(msg_kids)[-8:]:
+		s = sender_prefix(_name(m))
+		if s:
+			cands.append(s)
+	parent = _parent(msg_node) if msg_node is not None else None
+	if parent is not None:
+		for sib in _children(parent):
+			if same_element(sib, msg_node):
+				break
+			n = _name(sib)
+			if n and 2 <= len(n) <= 60:
+				cands.append(n)
+	out = []
+	seen = set()
+	for c in cands:
+		key = c.lower()
+		if key not in seen:
+			seen.add(key)
+			out.append(c)
+	return out
+
+
+def match_chat_item(chat_kids, candidates):
+	for cand in candidates:
+		cl = cand.lower()
+		for k in chat_kids:
+			kn = _name(k).lower()
+			if not kn:
+				continue
+			if kn == cl or kn.startswith(cl):
+				return k
+	return None
+
+
+def describe_control_label(obj, controls=None):
+	"""Return a helpful label even for unnamed WebView2 icon buttons."""
+	raw = _name(obj) or _desc(obj)
+	if raw:
+		return raw
+	if role_is(obj, "SLIDER"):
+		return "Seek slider"
+	if controls:
+		has_slider = any(role_is(c, "SLIDER") for c in controls)
+		if has_slider and role_is(obj, "BUTTON", "TOGGLEBUTTON"):
+			try:
+				idx = controls.index(obj)
+				if idx == 0:
+					return "Play ya Pause button"
+			except Exception:
+				pass
+		if controls and same_element(obj, controls[-1]) and role_is(obj, "BUTTON", "MENUBUTTON", "TOGGLEBUTTON"):
+			return "Message menu button"
+	return "Icon button"
+
+
+def format_object_speech(obj, prefix="", controls=None, clean_hints=True):
+	parts = []
+	if prefix:
+		parts.append(prefix)
+	name = _name(obj) or _desc(obj)
+	if clean_hints and name:
+		name = strip_usage_hints(name)
+	if not name and role_is(obj, *CONTROL_ROLES):
+		name = describe_control_label(obj, controls=controls)
+	rt = role_text(obj)
+	if name:
+		parts.append(name)
+	if rt and rt.lower() not in (name or "").lower():
+		parts.append(rt)
+	val = _value(obj)
+	if val and val != name:
+		parts.append(val)
+	return ", ".join(p for p in parts if p) or "Khali element"
+
+
+def speak_now(text):
+	try:
+		if speech is not None:
+			speech.cancelSpeech()
+	except Exception:
+		pass
+	try:
+		ui.message(text)
+	except Exception:
+		pass
+
+
+def speak_object(obj, prefix="", controls=None, clean_hints=True):
+	text = format_object_speech(obj, prefix=prefix, controls=controls, clean_hints=clean_hints)
+	speak_now(text)
+
+
+def _send_key(key_name):
+	if keyboardHandler is None:
+		return False
+	try:
+		gesture = keyboardHandler.KeyboardInputGesture.fromName(key_name)
+		gesture.send()
+		return True
+	except Exception:
+		return False
+
+
+def has_selected_text(obj):
+	try:
+		info = obj.makeTextInfo("selection")
+		return bool(info and (info.text or ""))
+	except Exception:
+		return False
+
+
+def gesture_is_browse_mode():
+	try:
+		focus = api.getFocusObject()
+	except Exception:
+		return False
+	ti = getattr(focus, "treeInterceptor", None)
+	if ti is None:
+		return False
+	# passThrough == False means Browse Mode (virtual buffer) IS active.
+	try:
+		return not bool(ti.passThrough)
+	except Exception:
+		return False
+
+
+def is_whatsapp_object(fg, focus=None):
+	"""Return True only for WhatsApp Desktop windows (never browsers/editors)."""
+	if fg is None:
+		return False
+	fg_app = _app_name(fg)
+	focus_app = _app_name(focus)
+	if fg_app in EXCLUDED_APPS or focus_app in EXCLUDED_APPS:
+		return False
+	title = _name(fg).lower()
+	# Direct process name match (WhatsApp.exe, WhatsApp.Root.exe, etc.).
+	for app in (fg_app, focus_app):
+		if app == "whatsapp" or app == "whatsapp.root" or app.startswith("whatsapp"):
+			return True
+	# Microsoft Store WebView2 hosted window.
+	if fg_app == "msedgewebview2" or focus_app == "msedgewebview2":
+		if "whatsapp" in title:
+			return True
+	# UWP ApplicationFrameHost wrapper around WhatsApp.
+	if fg_app == "applicationframehost" and "whatsapp" in title:
+		return True
+	# Strict title fallback only for unknown/non-excluded hosts.
+	if title == "whatsapp" or title.endswith((" - whatsapp", " | whatsapp", " – whatsapp", " — whatsapp")):
+		return True
+	return False
+
+
+# ---------------------------------------------------------------- clipboard
+
+
+CF_HDROP = 15
+GMEM_MOVEABLE = 0x0002
+
+
+class _POINT32(ctypes.Structure):
+	_fields_ = [
+		("x", ctypes.c_int32),
+		("y", ctypes.c_int32),
+	]
+
+
+class _DROPFILES(ctypes.Structure):
+	_fields_ = [
+		("pFiles", ctypes.c_uint32),
+		("pt", _POINT32),
+		("fNC", ctypes.c_int32),
+		("fWide", ctypes.c_int32),
+	]
+
+
+def copy_paths_to_clipboard(paths):
+	"""Put real files on the Windows clipboard (CF_HDROP) so Ctrl+V pastes files."""
+	if not paths:
+		return False
+	try:
+		kernel32 = ctypes.windll.kernel32
+		user32 = ctypes.windll.user32
+	except Exception:
+		return False
+
+	kernel32.GlobalAlloc.argtypes = [wt.UINT, ctypes.c_size_t]
+	kernel32.GlobalAlloc.restype = ctypes.c_void_p
+	kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+	kernel32.GlobalLock.restype = ctypes.c_void_p
+	kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+	kernel32.GlobalUnlock.restype = wt.BOOL
+	kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+	kernel32.GlobalFree.restype = ctypes.c_void_p
+	user32.OpenClipboard.argtypes = [wt.HWND]
+	user32.OpenClipboard.restype = wt.BOOL
+	user32.EmptyClipboard.restype = wt.BOOL
+	user32.CloseClipboard.restype = wt.BOOL
+	user32.SetClipboardData.argtypes = [wt.UINT, ctypes.c_void_p]
+	user32.SetClipboardData.restype = ctypes.c_void_p
+
+	payload = "\0".join(paths) + "\0\0"
+	data = payload.encode("utf-16-le")
+	header = _DROPFILES()
+	header.pFiles = ctypes.sizeof(_DROPFILES)
+	header.fWide = True
+	size = ctypes.sizeof(_DROPFILES) + len(data)
+	handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, size)
+	if not handle:
+		return False
+	locked = kernel32.GlobalLock(handle)
+	if not locked:
+		kernel32.GlobalFree(handle)
+		return False
+	try:
+		ctypes.memmove(locked, ctypes.byref(header), ctypes.sizeof(_DROPFILES))
+		ctypes.memmove(locked + ctypes.sizeof(_DROPFILES), data, len(data))
+	finally:
+		kernel32.GlobalUnlock(handle)
+
+	opened = False
+	for _ in range(5):
+		if user32.OpenClipboard(None):
+			opened = True
+			break
+		time.sleep(0.05)
+	if not opened:
+		kernel32.GlobalFree(handle)
+		return False
+	try:
+		user32.EmptyClipboard()
+		ok = bool(user32.SetClipboardData(CF_HDROP, handle))
+	finally:
+		user32.CloseClipboard()
+	if not ok:
+		kernel32.GlobalFree(handle)
+		return False
+	return True
+
+
+def downloads_dir():
+	try:
+		return os.path.join(os.path.expanduser("~"), "Downloads")
+	except Exception:
+		return None
+
+
+def snapshot_downloads():
+	folder = downloads_dir()
+	seen = set()
+	if not folder or not os.path.isdir(folder):
+		return seen, folder
+	try:
+		for entry in os.listdir(folder):
+			seen.add(entry)
+	except Exception:
+		pass
+	return seen, folder
+
+
+def find_new_download(before, folder, timeout=12.0, poll=0.3):
+	"""Watch Downloads folder until a non-temporary new file appears and finishes writing."""
+	deadline = time.time() + timeout
+	last_sizes = {}
+	while time.time() < deadline:
+		time.sleep(poll)
+		try:
+			names = set(os.listdir(folder))
+		except Exception:
+			continue
+		candidates = [
+			n for n in (names - before)
+			if not n.lower().endswith(TEMP_DOWNLOAD_SUFFIXES)
+		]
+		if not candidates:
+			continue
+		paths = [os.path.join(folder, n) for n in candidates]
+		paths = [p for p in paths if os.path.isfile(p)]
+		if not paths:
+			continue
+		paths.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+		target = paths[0]
+		try:
+			sz = os.path.getsize(target)
+		except Exception:
+			continue
+		if sz > 0 and last_sizes.get(target) == sz:
+			return target
+		last_sizes[target] = sz
+	return None
+
+
+# ---------------------------------------------------------------- plugin
+
+
+class GlobalPlugin(globalPluginHandler.GlobalPlugin):
+	CACHE_TTL = 1.5
+
+	def __init__(self):
+		super().__init__()
+		self._stops = []
+		self._index = -1
+		self._container = None
+		self._last_chat = None
+		self._thread = None
+		self._internal_focus = False
+		self._silence_hints = True
+		self._lists_cache = None  # (timestamp, hwnd_key, (msg_tuple, chat_tuple))
+
+	def terminate(self):
+		self._reset()
+		self._invalidate_cache()
+		try:
+			super().terminate()
+		except Exception:
+			pass
+
+	# ------------------------------------------------------------ gesture routing
+
+	def getScript(self, gesture):
+		# 1. Always honor custom user remappings from NVDA Input Gestures dialog.
+		try:
+			bound = super().getScript(gesture)
+		except Exception:
+			bound = None
+		if bound is not None:
+			return bound
+
+		# 2. Only activate inside WhatsApp Desktop — never touch any other app!
+		fg = self._whatsapp_window()
+		if fg is None:
+			return None
+
+		ids = []
+		try:
+			ids = [str(i).lower() for i in gesture.identifiers]
+		except Exception:
+			return None
+
+		# 3. Shortcut keys work in both Focus Mode and Browse Mode inside WhatsApp.
+		for gid in ids:
+			name = _SHORTCUT_GESTURES.get(gid)
+			if name:
+				return getattr(self, "script_" + name, None)
+
+		# 4. If NVDA Browse Mode is active, let native browser-style Browse Mode
+		#    handle arrows, Enter, Tab, Escape completely untouched.
+		if gesture_is_browse_mode():
+			return None
+
+		for gid in ids:
+			name = _NAV_GESTURES.get(gid)
+			if name:
+				return getattr(self, "script_" + name, None)
+
+		return None
+
+	# ------------------------------------------------------------ internals
+
+	def _whatsapp_window(self):
+		try:
+			fg = api.getForegroundObject()
+		except Exception:
+			return None
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			focus = None
+		if is_whatsapp_object(fg, focus):
+			return fg
+		return None
+
+	def _pass_through(self, gesture):
+		try:
+			gesture.send()
+		except Exception:
+			pass
+
+	def _reset(self):
+		self._stops = []
+		self._index = -1
+		self._container = None
+
+	def _invalidate_cache(self):
+		self._lists_cache = None
+
+	def _lists(self, fg, force=False):
+		fg_key = element_key(fg)
+		now = time.time()
+		if (
+			not force
+			and self._lists_cache is not None
+			and self._lists_cache[1] == fg_key
+			and (now - self._lists_cache[0]) < self.CACHE_TTL
+		):
+			return self._lists_cache[2]
+		result = classify_lists(fg)
+		self._lists_cache = (now, fg_key, result)
+		return result
+
+	def _index_of_focus(self):
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return -1
+		for i, stop in enumerate(self._stops):
+			if same_element(stop, focus):
+				return i
+		return -1
+
+	def _build_stops(self, container):
+		stops = [container]
+		stops.extend(collect_controls(container, include_unnamed=True))
+		return stops
+
+	def _sync_to_stop(self, stop, focus_control=True):
+		"""Keep NVDA navigator/braille and keyboard focus in sync."""
+		if stop is None:
+			return
+		try:
+			api.setNavigatorObject(stop)
+		except Exception:
+			pass
+		if focus_control:
+			self._internal_focus = True
+			try:
+				stop.setFocus()
+			except Exception:
+				pass
+			finally:
+				self._internal_focus = False
+
+	def _start_from(self, message, at_end=False, prefix="Message"):
+		if message is None:
+			speak_now("Koi message nahi mila. Pehle Enter se koi chat kholiye.")
+			return False
+		self._container = message
+		self._stops = self._build_stops(message)
+		if at_end and len(self._stops) > 1:
+			self._index = len(self._stops) - 1
+		else:
+			self._index = 0
+		stop = self._stops[self._index]
+		self._sync_to_stop(stop, focus_control=True)
+		label = prefix
+		if self._index > 0:
+			label = "%s, %d of %d" % (prefix, self._index + 1, len(self._stops))
+		speak_object(
+			stop,
+			prefix=label,
+			controls=self._stops[1:],
+			clean_hints=self._silence_hints,
+		)
+		return True
+
+	def _walking(self):
+		return bool(self._stops and self._container is not None)
+
+	def _in_chat_list(self, fg, focus=None):
+		if self._walking():
+			return False
+		if focus is None:
+			try:
+				focus = api.getFocusObject()
+			except Exception:
+				return False
+		if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+			return False
+		_msg, chat = self._lists(fg)
+		chat_node, chat_kids = chat
+		if chat_node is None or not chat_kids:
+			return False
+		return is_ancestor_of(chat_node, focus)
+
+	def _current_container(self, fg):
+		if self._container is not None:
+			return self._container
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			focus = None
+		msg_node, kids = self._lists(fg)[0]
+		if focus is not None:
+			if msg_node is not None and same_element(focus, msg_node) and kids:
+				return kids[-1]
+			if role_is(focus, *EDIT_ROLES):
+				return kids[-1] if kids else None
+			container = find_message_container(focus)
+			if container is not None and (msg_node is None or is_ancestor_of(msg_node, container)):
+				return container
+		return kids[-1] if kids else None
+
+	def _should_step(self, fg, allow_slider=False):
+		"""True when arrows should step through message parts rather than passing through."""
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return False
+		if role_is(focus, *EDIT_ROLES):
+			return False
+		if not allow_slider and role_is(focus, "SLIDER"):
+			return False
+		if in_popup_or_dialog(focus):
+			return False
+		# Fast path: already walking inside the active message.
+		if self._walking():
+			if same_element(self._container, focus):
+				return True
+			for stop in self._stops:
+				if same_element(stop, focus):
+					return True
+			# Focus may still sit on the previous chat item if WebView2 rejected setFocus()
+			# on a non-focusable message container; keep walking until user leaves via F6/Esc/focus event.
+			return True
+		# If currently focused inside the chat list, let WhatsApp move between chats.
+		msg_info, chat_info = self._lists(fg)
+		chat_node, chat_kids = chat_info
+		if chat_node is not None and chat_kids and is_ancestor_of(chat_node, focus):
+			return False
+		msg_node, msg_kids = msg_info
+		if msg_node is None or not msg_kids:
+			return False
+		return is_ancestor_of(msg_node, focus)
+
+	def _step(self, fg, forward=True, cross_message=True):
+		"""Step across parts of the current message, and optionally across messages."""
+		if not self._stops:
+			container = self._current_container(fg)
+			if container is None:
+				return self._start_from(None)
+			self._container = container
+			self._stops = self._build_stops(container)
+			idx = self._index_of_focus()
+			if idx < 0:
+				return self._start_from(container, at_end=(not forward and not cross_message))
+			self._index = idx
+
+		if forward:
+			if self._index + 1 < len(self._stops):
+				self._index += 1
+				stop = self._stops[self._index]
+				self._sync_to_stop(stop)
+				speak_object(
+					stop,
+					prefix="%d of %d" % (self._index + 1, len(self._stops)),
+					controls=self._stops[1:],
+					clean_hints=self._silence_hints,
+				)
+				return True
+			if not cross_message:
+				speak_now("Is message ka aakhri hissa hai. Down Arrow se agle message par jayein.")
+				return True
+			nxt = next_message_after(self._container, forward=True)
+			if nxt is None:
+				speak_now("Chat ka aakhri message hai.")
+				return True
+			return self._start_from(nxt, at_end=False, prefix="Agla message")
+
+		# Backward
+		if self._index > 0:
+			self._index -= 1
+			stop = self._stops[self._index]
+			self._sync_to_stop(stop)
+			prefix = "Message" if self._index == 0 else "%d of %d" % (self._index + 1, len(self._stops))
+			speak_object(
+				stop,
+				prefix=prefix,
+				controls=self._stops[1:],
+				clean_hints=self._silence_hints,
+			)
+			return True
+
+		if not cross_message:
+			return False
+
+		prev = next_message_after(self._container, forward=False)
+		if prev is None:
+			speak_now("Chat ka pehla message hai.")
+			return True
+		return self._start_from(prev, at_end=True, prefix="Pichla message")
+
+	def _go_to_chat_list(self, fg, announce_prefix="Chat list"):
+		_msg, chat = self._lists(fg, force=True)
+		chat_node, chat_kids = chat
+		if chat_node is None or not chat_kids:
+			speak_now("Chat list nahi mili.")
+			return False
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			focus = None
+		if focus is not None and is_ancestor_of(chat_node, focus):
+			name = _name(focus)
+			if self._silence_hints and name:
+				name = strip_usage_hints(name)
+			speak_now("%s, %s" % (announce_prefix, name or "item"))
+			return True
+		target = selected_child(chat_kids)
+		if target is None:
+			msg_node, msg_kids = self._lists(fg)[0]
+			target = match_chat_item(chat_kids, header_candidates(fg, msg_node, msg_kids))
+		if target is None and self._last_chat is not None:
+			for k in chat_kids:
+				if same_element(k, self._last_chat):
+					target = k
+					break
+		if target is None:
+			target = chat_kids[0]
+		try:
+			target.setFocus()
+		except Exception:
+			speak_now("Chat list par focus nahi aa paya.")
+			return False
+		self._last_chat = target
+		self._reset()
+		name = _name(target)
+		if self._silence_hints and name:
+			name = strip_usage_hints(name)
+		speak_now("%s, %s" % (announce_prefix, name or "item"))
+		return True
+
+	def _enter_messages(self, fg):
+		msg_node, kids = self._lists(fg, force=True)[0]
+		if not kids:
+			speak_now("Pehle Enter se koi chat kholiye.")
+			return False
+		return self._start_from(kids[-1], at_end=False, prefix="Message")
+
+	def _focus_message_field(self, fg):
+		field = find_editable(fg)
+		if field is None:
+			speak_now("Message likhne ki jagah nahi mili.")
+			return False
+		try:
+			field.setFocus()
+			self._reset()
+			speak_now("Message box")
+			return True
+		except Exception:
+			speak_now("Message box par focus nahi aa paya.")
+			return False
+
+	def _open_message_window(self, fg, container):
+		text = message_text(container, clean_hints=self._silence_hints)
+		if not text:
+			speak_now("Message ka text nahi mila. F11 se dump bana kar bhejiye.")
+			return
+		try:
+			ui.browseableMessage(text, "Message", isHtml=False)
+		except Exception:
+			speak_now(text)
+
+	def _delayed_read_expanded_message(self, fg, idx):
+		try:
+			_msg, kids = self._lists(fg, force=True)[0]
+			if 0 <= idx < len(kids):
+				self._open_message_window(fg, kids[idx])
+			elif kids:
+				self._open_message_window(fg, kids[-1])
+			else:
+				speak_now("Message ka text nahi mila.")
+		except Exception:
+			speak_now("Message padhne mein dikkat aayi.")
+
+	def _read_or_expand_message(self, fg, container):
+		"""Expand 'Read more' automatically if present, then open Browse Mode reading window."""
+		if container is None:
+			speak_now("Koi message nahi mila.")
+			return
+		_msg, kids = self._lists(fg)[0]
+		idx = -1
+		for i, k in enumerate(kids):
+			if same_element(k, container):
+				idx = i
+				break
+		more = find_button_by_words(container, READ_MORE_WORDS, max_depth=3, cap=80)
+		if more is not None:
+			try:
+				more.doAction()
+				core.callLater(450, self._delayed_read_expanded_message, fg, idx)
+				return
+			except Exception:
+				pass
+		self._open_message_window(fg, container)
+
+	def _delayed_find_and_select(self, attempts_left=3):
+		try:
+			fg = api.getForegroundObject()
+		except Exception:
+			fg = None
+		button = find_select_button(fg, max_depth=6, cap=600, prefer_menu=True) if fg is not None else None
+		if button is None:
+			if attempts_left > 1:
+				core.callLater(300, self._delayed_find_and_select, attempts_left - 1)
+				return
+			speak_now("Select option nahi mila. Menu khul gaya ho to Select chuniye.")
+			return
+		self._internal_focus = True
+		try:
+			button.setFocus()
+		except Exception:
+			pass
+		finally:
+			self._internal_focus = False
+		try:
+			button.doAction()
+			speak_now("Message select mode chalu kiya. Ab Down/Up aur Shift+Space se aur message chunein ya hatayein.")
+		except Exception:
+			speak_now("Select option par focus rakha. Enter dabaiye.")
+
+	def _delayed_find_and_react(self, attempts_left=3):
+		try:
+			fg = api.getForegroundObject()
+		except Exception:
+			fg = None
+		button = find_button_by_words(fg, REACT_WORDS, max_depth=6, cap=600) if fg is not None else None
+		if button is None:
+			if attempts_left > 1:
+				core.callLater(300, self._delayed_find_and_react, attempts_left - 1)
+				return
+			if _send_key("control+alt+r"):
+				speak_now("Reactions kholne ki koshish ki.")
+			else:
+				speak_now("Reaction option nahi mila. Menu khul gaya ho to React chuniye.")
+			return
+		self._internal_focus = True
+		try:
+			button.setFocus()
+		except Exception:
+			pass
+		finally:
+			self._internal_focus = False
+		try:
+			button.doAction()
+			speak_now("Reactions khole.")
+		except Exception:
+			speak_now("Reaction button par focus rakha. Enter dabaiye.")
+
+	def _open_context_menu_for(self, target, is_chat=False, gesture=None):
+		if target is not None:
+			menu_btn = find_button_by_words(target, MENU_WORDS, max_depth=4, cap=300)
+			if menu_btn is None and not is_chat:
+				controls = collect_controls(target, include_unnamed=True)
+				if controls and role_is(controls[-1], "BUTTON", "MENUBUTTON", "TOGGLEBUTTON"):
+					menu_btn = controls[-1]
+			if menu_btn is not None:
+				self._internal_focus = True
+				try:
+					menu_btn.setFocus()
+				except Exception:
+					pass
+				finally:
+					self._internal_focus = False
+				try:
+					menu_btn.doAction()
+					speak_now("Menu khola.")
+					return True
+				except Exception:
+					pass
+			# Focus target before Shift+F10 fallback so Windows opens the right menu.
+			self._internal_focus = True
+			try:
+				target.setFocus()
+			except Exception:
+				pass
+			finally:
+				self._internal_focus = False
+		if _send_key("shift+f10"):
+			speak_now("Menu khola.")
+			return True
+		if gesture is not None:
+			self._pass_through(gesture)
+		return False
+
+	def _delayed_find_and_download(self, before, folder, attempts_left=3):
+		try:
+			fg = api.getForegroundObject()
+		except Exception:
+			fg = None
+		button = find_button_by_words(fg, DOWNLOAD_WORDS, max_depth=6, cap=600) if fg is not None else None
+		if button is None:
+			if attempts_left > 1:
+				core.callLater(300, self._delayed_find_and_download, before, folder, attempts_left - 1)
+				return
+			speak_now("Download option nahi mila. Menu khul gaya ho to Download chuniye, warna F11 dabaiye.")
+			return
+		self._trigger_download(button, before, folder)
+
+	def _trigger_download(self, button, before, folder):
+		try:
+			button.setFocus()
+		except Exception:
+			pass
+		try:
+			button.doAction()
+		except Exception:
+			speak_now("Download button chalu nahi hua.")
+			return
+		speak_now("Download shuru kiya, file ka intezar hai.")
+		self._thread = threading.Thread(target=self._wait_for_file, args=(before, folder), daemon=True)
+		self._thread.start()
+
+	def _wait_for_file(self, before, folder):
+		found = find_new_download(before, folder, timeout=12.0, poll=0.3)
+		if not found:
+			core.callLater(
+				0,
+				ui.message,
+				"File nahi aayi. Ho sakta hai WhatsApp ne Save dialog khola ho; wahan naam chun kar Enter dabaiye.",
+			)
+			return
+		ok = copy_paths_to_clipboard([found])
+		name = os.path.basename(found)
+		if ok:
+			core.callLater(
+				0,
+				ui.message,
+				"%s copy ho gayi. Ab folder, mail ya chat mein Ctrl+V dabaiye." % name,
+			)
+		else:
+			core.callLater(
+				0,
+				ui.message,
+				"%s Downloads folder mein hai, lekin clipboard par nahi rakh paya." % name,
+			)
+
+	def _activate_obj(self, obj, gesture=None, open_text_fallback=False):
+		if obj is None:
+			speak_now("Pehle kisi message ya button par aaiye.")
+			return
+		if not role_is(obj, *CONTROL_ROLES) and open_text_fallback:
+			fg = self._whatsapp_window()
+			if fg is not None:
+				self._open_message_window(fg, obj)
+				return
+		self._internal_focus = True
+		try:
+			obj.setFocus()
+		except Exception:
+			pass
+		finally:
+			self._internal_focus = False
+		try:
+			obj.doAction()
+			label = describe_control_label(obj, controls=self._stops[1:] if self._stops else None)
+			speak_now("%s chalu kiya." % label)
+			return
+		except Exception:
+			pass
+		if gesture is not None:
+			self._pass_through(gesture)
+		else:
+			speak_now("%s par focus rakha. Enter dabaiye." % describe_control_label(obj))
+
+	# ------------------------------------------------------------ events
+
+	def event_foreground(self, obj, nextHandler):
+		try:
+			self._invalidate_cache()
+			self._reset()
+		except Exception:
+			pass
+		finally:
+			nextHandler()
+
+	def event_gainFocus(self, obj, nextHandler):
+		try:
+			if not self._internal_focus and self._stops and self._container is not None:
+				keep = same_element(obj, self._container)
+				if not keep:
+					for stop in self._stops:
+						if same_element(stop, obj):
+							keep = True
+							break
+				if not keep:
+					self._reset()
+		except Exception:
+			pass
+		finally:
+			nextHandler()
+
+	# ------------------------------------------------------------ arrow / browser-like scripts
+
+	@script(
+		description="Down arrow: next part of the message, then the next message",
+		category=CATEGORY,
+	)
+	def script_arrowDown(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None or not self._should_step(fg, allow_slider=True):
+			return self._pass_through(gesture)
+		self._step(fg, forward=True, cross_message=True)
+
+	@script(
+		description="Up arrow: previous part of the message, then the previous message",
+		category=CATEGORY,
+	)
+	def script_arrowUp(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None or not self._should_step(fg, allow_slider=True):
+			return self._pass_through(gesture)
+		self._step(fg, forward=False, cross_message=True)
+
+	@script(
+		description="Right arrow: enter chat messages from chat list, or next part of the message",
+		category=CATEGORY,
+	)
+	def script_arrowRight(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+			return self._pass_through(gesture)
+		if self._in_chat_list(fg, focus):
+			self._last_chat = focus
+			if not self._enter_messages(fg):
+				self._pass_through(gesture)
+			return
+		if self._should_step(fg, allow_slider=False):
+			self._step(fg, forward=True, cross_message=False)
+			return
+		self._pass_through(gesture)
+
+	@script(
+		description="Left arrow: previous part of the message, or back to chat list from part 1",
+		category=CATEGORY,
+	)
+	def script_arrowLeft(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+			return self._pass_through(gesture)
+		if self._should_step(fg, allow_slider=False):
+			if not self._step(fg, forward=False, cross_message=False):
+				self._go_to_chat_list(fg)
+			return
+		self._pass_through(gesture)
+
+	@script(
+		description="Enter: open chat, activate focused button, or expand Read more and open full message",
+		category=CATEGORY,
+	)
+	def script_smartEnter(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+			return self._pass_through(gesture)
+		if self._in_chat_list(fg, focus):
+			self._last_chat = focus
+			self._reset()
+			self._invalidate_cache()
+			return self._pass_through(gesture)
+		if self._stops and 0 <= self._index < len(self._stops):
+			stop = self._stops[self._index]
+			if self._index == 0 and not role_is(stop, *CONTROL_ROLES):
+				self._read_or_expand_message(fg, stop)
+				return
+			self._activate_obj(stop, gesture=gesture, open_text_fallback=True)
+			return
+		if self._should_step(fg, allow_slider=True):
+			container = self._current_container(fg)
+			if container is not None:
+				self._read_or_expand_message(fg, container)
+				return
+		self._pass_through(gesture)
+
+	@script(
+		description="Space: activate focused message button or expand Read more and open full message",
+		category=CATEGORY,
+	)
+	def script_smartSpace(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		if role_is(focus, *SPACE_PASSTHROUGH_ROLES) or in_popup_or_dialog(focus):
+			return self._pass_through(gesture)
+		if self._in_chat_list(fg, focus):
+			return self._pass_through(gesture)
+		if self._stops and 0 <= self._index < len(self._stops):
+			stop = self._stops[self._index]
+			if self._index == 0 and not role_is(stop, *CONTROL_ROLES):
+				self._read_or_expand_message(fg, stop)
+				return
+			self._activate_obj(stop, gesture=gesture, open_text_fallback=True)
+			return
+		if self._should_step(fg, allow_slider=False):
+			container = self._current_container(fg)
+			if container is not None:
+				self._read_or_expand_message(fg, container)
+				return
+		self._pass_through(gesture)
+
+	@script(
+		description="Insert+Space (NVDA+Space) / Shift+Enter: open context menu / More options",
+		category=CATEGORY,
+	)
+	def script_messageMenu(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		ids = []
+		try:
+			ids = [str(i).lower() for i in gesture.identifiers]
+		except Exception:
+			pass
+		is_shift_enter = any("shift+enter" in gid or "shift+numpadenter" in gid for gid in ids)
+		if in_popup_or_dialog(focus):
+			return self._pass_through(gesture)
+		# Keep Shift+Enter as newline inside the message box.
+		if is_shift_enter and role_is(focus, *EDIT_ROLES):
+			return self._pass_through(gesture)
+		if self._in_chat_list(fg, focus):
+			self._open_context_menu_for(focus, is_chat=True, gesture=gesture)
+			return
+		container = self._current_container(fg)
+		if container is None:
+			return self._pass_through(gesture)
+		self._open_context_menu_for(container, is_chat=False, gesture=gesture)
+
+	@script(
+		description="Ctrl+Space / Ctrl+Shift+Enter: open reaction emoji list for the current message",
+		category=CATEGORY,
+	)
+	def script_reactToMessage(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		if in_popup_or_dialog(focus):
+			return self._pass_through(gesture)
+		container = self._current_container(fg)
+		if container is None:
+			speak_now("Koi message nahi mila.")
+			return
+		# 1. Direct React button inside the message bubble.
+		react_btn = find_button_by_words(container, REACT_WORDS, max_depth=4, cap=300)
+		if react_btn is not None:
+			self._internal_focus = True
+			try:
+				react_btn.setFocus()
+			except Exception:
+				pass
+			finally:
+				self._internal_focus = False
+			try:
+				react_btn.doAction()
+				speak_now("Reactions khole.")
+				return
+			except Exception:
+				pass
+		# 2. Otherwise open message menu and click React non-blockingly.
+		menu_btn = find_button_by_words(container, MENU_WORDS, max_depth=4, cap=300)
+		if menu_btn is None:
+			buttons = collect_controls(container, include_unnamed=True)
+			buttons = [b for b in buttons if role_is(b, "BUTTON", "MENUBUTTON", "TOGGLEBUTTON")]
+			if buttons:
+				menu_btn = buttons[-1]
+		if menu_btn is not None:
+			self._internal_focus = True
+			try:
+				menu_btn.setFocus()
+			except Exception:
+				pass
+			finally:
+				self._internal_focus = False
+			try:
+				menu_btn.doAction()
+				core.callLater(400, self._delayed_find_and_react, 3)
+				return
+			except Exception:
+				pass
+		# 3. Last fallback: WhatsApp Desktop native reaction shortcut.
+		self._internal_focus = True
+		try:
+			container.setFocus()
+		except Exception:
+			pass
+		finally:
+			self._internal_focus = False
+		if _send_key("control+alt+r"):
+			speak_now("Reactions kholne ki koshish ki.")
+		else:
+			speak_now("Reaction option nahi mila.")
+
+	@script(
+		description="Shift+Space / Ctrl+Shift+S: select or unselect the current message",
+		category=CATEGORY,
+	)
+	def script_toggleSelectMessage(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+			return self._pass_through(gesture)
+		container = self._current_container(fg)
+		if container is None:
+			speak_now("Koi message nahi mila.")
+			return
+		# 1. If WhatsApp multi-select mode is already active, toggle this message's checkbox.
+		checkbox = find_checkbox(container)
+		if checkbox is not None:
+			was_checked = is_checked(checkbox)
+			self._internal_focus = True
+			try:
+				checkbox.setFocus()
+			except Exception:
+				pass
+			finally:
+				self._internal_focus = False
+			try:
+				checkbox.doAction()
+				speak_now("Message unselect kiya." if was_checked else "Message select kiya.")
+				return
+			except Exception:
+				self._pass_through(gesture)
+				return
+		# 2. Direct Select button inside the message, if exposed.
+		select_btn = find_select_button(container, max_depth=4, cap=250)
+		if select_btn is not None:
+			self._internal_focus = True
+			try:
+				select_btn.setFocus()
+			except Exception:
+				pass
+			finally:
+				self._internal_focus = False
+			try:
+				select_btn.doAction()
+				speak_now("Message select mode chalu kiya.")
+				return
+			except Exception:
+				pass
+		# 3. Otherwise open message menu and click 'Select' non-blockingly.
+		menu_btn = find_button_by_words(container, MENU_WORDS, max_depth=4, cap=300)
+		if menu_btn is None:
+			buttons = collect_controls(container, include_unnamed=True)
+			buttons = [b for b in buttons if role_is(b, "BUTTON", "MENUBUTTON", "TOGGLEBUTTON")]
+			if buttons:
+				menu_btn = buttons[-1]
+		if menu_btn is not None:
+			self._internal_focus = True
+			try:
+				menu_btn.setFocus()
+			except Exception:
+				pass
+			finally:
+				self._internal_focus = False
+			try:
+				menu_btn.doAction()
+				core.callLater(400, self._delayed_find_and_select, 3)
+				return
+			except Exception:
+				pass
+		# 4. Fallback: open context menu with Shift+F10, then look for Select item.
+		self._internal_focus = True
+		try:
+			container.setFocus()
+		except Exception:
+			pass
+		finally:
+			self._internal_focus = False
+		if _send_key("shift+f10"):
+			core.callLater(400, self._delayed_find_and_select, 3)
+		else:
+			speak_now("Select option nahi mila.")
+
+	@script(
+		description="Tab: move cleanly from chat list to messages to message input box",
+		category=CATEGORY,
+	)
+	def script_smartTab(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+			return self._pass_through(gesture)
+		if self._in_chat_list(fg, focus):
+			self._last_chat = focus
+			if not self._enter_messages(fg):
+				self._pass_through(gesture)
+			return
+		if self._should_step(fg, allow_slider=True):
+			if not self._focus_message_field(fg):
+				self._pass_through(gesture)
+			return
+		self._pass_through(gesture)
+
+	@script(
+		description="Shift+Tab: move back from message box to messages, or from messages to chat list",
+		category=CATEGORY,
+	)
+	def script_smartShiftTab(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		if in_popup_or_dialog(focus):
+			return self._pass_through(gesture)
+		if role_is(focus, "EDITABLETEXT"):
+			if not self._enter_messages(fg):
+				self._pass_through(gesture)
+			return
+		if self._should_step(fg, allow_slider=True):
+			if not self._go_to_chat_list(fg):
+				self._pass_through(gesture)
+			return
+		self._pass_through(gesture)
+
+	@script(
+		description="Escape: close popups normally, or go back to chat list from messages",
+		category=CATEGORY,
+	)
+	def script_smartEscape(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		if in_popup_or_dialog(focus) or role_is(focus, *EDIT_ROLES):
+			return self._pass_through(gesture)
+		if self._should_step(fg, allow_slider=True):
+			if self._go_to_chat_list(fg):
+				return
+		self._pass_through(gesture)
+
+	# ------------------------------------------------------------ shortcut scripts
+
+	@script(
+		description="Back to the chat list, focus where you left it (F6 / Alt+1)",
+		category=CATEGORY,
+	)
+	def script_backToChats(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		self._go_to_chat_list(fg)
+
+	@script(
+		description="Previous part of the message, or the previous message (F7)",
+		category=CATEGORY,
+	)
+	def script_previous(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		if self._in_chat_list(fg):
+			speak_now("Chat list mein hain. Enter ya Right Arrow se chat kholiye.")
+			return
+		self._step(fg, forward=False, cross_message=True)
+
+	@script(
+		description="Next part of the message, or the next message (F8 / Alt+2)",
+		category=CATEGORY,
+	)
+	def script_next(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		if self._in_chat_list(fg):
+			self._enter_messages(fg)
+			return
+		self._step(fg, forward=True, cross_message=True)
+
+	@script(
+		description="Act on the part you are on: play, download, open (F9)",
+		category=CATEGORY,
+	)
+	def script_activate(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		if self._stops and 0 <= self._index < len(self._stops):
+			obj = self._stops[self._index]
+		else:
+			obj = self._current_container(fg)
+		if obj is None:
+			speak_now("Pehle F8 ya Down Arrow se kisi message par aaiye.")
+			return
+		self._activate_obj(obj, gesture=None, open_text_fallback=False)
+
+	@script(
+		description="Copy current message text to clipboard when outside edit box (Ctrl+C)",
+		category=CATEGORY,
+	)
+	def script_copyMessageText(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return self._pass_through(gesture)
+		if role_is(focus, *EDIT_ROLES) or has_selected_text(focus):
+			return self._pass_through(gesture)
+		container = self._current_container(fg)
+		if container is None:
+			return self._pass_through(gesture)
+		text = message_text(container, clean_hints=self._silence_hints)
+		if not text:
+			return self._pass_through(gesture)
+		try:
+			ok = api.copyToClip(text)
+		except Exception:
+			ok = False
+		if ok:
+			speak_now("Message text copy ho gaya.")
+		else:
+			speak_now("Message copy nahi ho paya.")
+
+	@script(
+		description="Download and copy the message's file to the clipboard (F10)",
+		category=CATEGORY,
+	)
+	def script_copyFile(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		container = self._current_container(fg)
+		if container is None:
+			speak_now("Kisi message par aa jaaiye, phir F10 dabaiye.")
+			return
+		before, folder = snapshot_downloads()
+		if not folder:
+			speak_now("Downloads folder nahi mila.")
+			return
+		button = find_button_by_words(container, DOWNLOAD_WORDS)
+		if button is not None:
+			self._trigger_download(button, before, folder)
+			return
+		# Look for message menu button and open it without blocking NVDA's main thread.
+		menu = find_button_by_words(container, MENU_WORDS, max_depth=4, cap=400)
+		if menu is None:
+			buttons = collect_controls(container, include_unnamed=True)
+			buttons = [b for b in buttons if role_is(b, "BUTTON", "TOGGLEBUTTON", "MENUBUTTON")]
+			if buttons:
+				menu = buttons[-1]
+		if menu is None:
+			speak_now("Download nahi mila. Message ka menu khol kar Download chuniye, warna F11 se dump bhejiye.")
+			return
+		try:
+			menu.setFocus()
+			menu.doAction()
+		except Exception:
+			speak_now("Message menu khul nahi paya.")
+			return
+		core.callLater(450, self._delayed_find_and_download, before, folder, 3)
+
+	@script(
+		description="Go to the message input field (F2 / Alt+D)",
+		category=CATEGORY,
+	)
+	def script_messageField(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		self._focus_message_field(fg)
+
+	@script(
+		description="Read the whole message in a Browse Mode window (optional: F3 / Ctrl+R / Alt+Enter)",
+		category=CATEGORY,
+	)
+	def script_readMessage(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		container = self._current_container(fg)
+		self._read_or_expand_message(fg, container)
+
+	@script(
+		description="Read the whole chat in a Browse Mode window (optional: F4 / Alt+Shift+R)",
+		category=CATEGORY,
+	)
+	def script_readChat(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		(_msg, kids), _chat = self._lists(fg, force=True)
+		lines = []
+		for m in list(kids)[:400]:
+			t = message_text(m, limit=2000, clean_hints=self._silence_hints)
+			if t:
+				lines.append(t)
+		if not lines:
+			speak_now("Chat ke messages nahi mil paye. F11 se dump bana kar bhejiye.")
+			return
+		try:
+			ui.browseableMessage("\n\n".join(lines), "WhatsApp chat", isHtml=False)
+		except Exception:
+			speak_now("Chat reading window khul nahi payi.")
+
+	@script(
+		description="Toggle NVDA Browse Mode inside WhatsApp (NVDA+Shift+Space / F5 / Alt+B)",
+		category=CATEGORY,
+	)
+	def script_toggleBrowserMode(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			focus = None
+		ti = getattr(focus, "treeInterceptor", None) if focus is not None else None
+		if ti is None:
+			speak_now("Is window mein Browse Mode nahi hai; Focus Mode mein Arrows, Enter, Space aur Tab seedha browser jaisa chalega.")
+			return
+		try:
+			ti.passThrough = not bool(ti.passThrough)
+			if ti.passThrough:
+				speak_now("Focus Mode ON. Arrows, Enter, Space, Tab se seedha navigate karein.")
+			else:
+				self._reset()
+				speak_now("Browser Mode (Browse Mode) ON. Website ki tarah padhein.")
+		except Exception:
+			speak_now("Mode badalne ke liye F5 ya NVDA+Shift+Space dabaiye.")
+
+	@script(
+		description="Toggle silencing repetitive WhatsApp usage hints (Ctrl+Shift+H)",
+		category=CATEGORY,
+	)
+	def script_toggleHints(self, gesture):
+		self._silence_hints = not self._silence_hints
+		if self._silence_hints:
+			speak_now("Faltu usage hints band kar diye gaye.")
+		else:
+			speak_now("Usage hints wapas chalu kar diye gaye.")
+
+	@script(
+		description="Open simple help guide in a reading window (Ctrl+F1 / Alt+Shift+H)",
+		category=CATEGORY,
+	)
+	def script_showHelp(self, gesture):
+		try:
+			ui.browseableMessage(HELP_TEXT, "WhatsApp Focus Walker Help", isHtml=False)
+		except Exception:
+			speak_now("Help window khul nahi payi.")
+
+	@script(
+		description="Say where you are (F1)",
+		category=CATEGORY,
+	)
+	def script_whereAmI(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		parts = []
+		title = _name(fg)
+		if title:
+			parts.append(title)
+		if gesture_is_browse_mode():
+			parts.append("Browser Mode (Browse Mode)")
+		elif self._in_chat_list(fg):
+			parts.append("chat list")
+			try:
+				focus = api.getFocusObject()
+				name = _name(focus)
+				if self._silence_hints and name:
+					name = strip_usage_hints(name)
+				if name:
+					parts.append(name)
+			except Exception:
+				pass
+		elif self._stops and 0 <= self._index < len(self._stops):
+			parts.append("%d of %d" % (self._index + 1, len(self._stops)))
+			parts.append(
+				describe_control_label(self._stops[self._index], controls=self._stops[1:])
+				if role_is(self._stops[self._index], *CONTROL_ROLES)
+				else strip_usage_hints(_name(self._stops[self._index]))
+			)
+		else:
+			container = self._current_container(fg)
+			if container is not None:
+				parts.append("message")
+				n = _name(container)
+				parts.append(strip_usage_hints(n) if self._silence_hints else n)
+		speak_now(", ".join(p for p in parts if p) or "WhatsApp")
+
+	@script(
+		description="Write a diagnostic dump to Documents (F11)",
+		category=CATEGORY,
+	)
+	def script_dump(self, gesture):
+		fg = self._whatsapp_window()
+		lines = []
+		lines.append("WhatsApp Focus Walker 0.6.0 diagnostic dump")
+		lines.append("NVDA: %s" % (getattr(buildVersion, "version", "unknown") if buildVersion else "unknown"))
+		lines.append("Time: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
+		lines.append("Browse Mode active: %s" % gesture_is_browse_mode())
+		if fg is None:
+			lines.append("Foreground window is not WhatsApp Desktop.")
+		else:
+			lines.append("Window: %s" % _name(fg))
+			lines.append("App module: %s" % _app_name(fg))
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			focus = None
+		lines.append("Focus app module: %s" % _app_name(focus))
+		lines.append("")
+		lines.append("== Focus chain ==")
+		cur = focus
+		for _ in range(12):
+			if cur is None:
+				break
+			lines.append(self._describe(cur))
+			cur = _parent(cur)
+		lines.append("")
+		lines.append("== Focus subtree ==")
+		lines.extend(self._dump_tree(focus, 0, 5))
+		lines.append("")
+		lines.append("== Lists found ==")
+		if fg is not None:
+			for node, kids in find_lists(fg):
+				lines.append("%s children=%d avg=%0.1f" % (self._describe(node), len(kids), avg_name_len(kids)))
+				for k in kids[:6]:
+					lines.append("    - %s" % self._describe(k))
+		lines.append("")
+		lines.append("== Message container guess ==")
+		container = find_message_container(focus)
+		lines.append(self._describe(container) if container is not None else "none")
+		path = self._write_dump("\n".join(lines))
+		if path:
+			speak_now("Dump likh diya: %s" % path)
+		else:
+			speak_now("Dump likh nahi paya.")
+
+	def _describe(self, obj):
+		if obj is None:
+			return "None"
+		cls = ""
+		try:
+			cls = obj.windowClassName or ""
+		except Exception:
+			pass
+		return "role=%s name=%r value=%r class=%r app=%r" % (
+			role_text(obj),
+			_name(obj)[:200],
+			_value(obj)[:80],
+			cls,
+			_app_name(obj),
+		)
+
+	def _dump_tree(self, obj, depth, max_depth):
+		out = []
+		if obj is None or depth > max_depth:
+			return out
+		out.append("%s%s" % ("  " * depth, self._describe(obj)))
+		for c in _children(obj)[:40]:
+			out.extend(self._dump_tree(c, depth + 1, max_depth))
+		return out
+
+	def _write_dump(self, text):
+		candidates = []
+		try:
+			candidates.append(os.path.join(os.path.expanduser("~"), "Documents"))
+		except Exception:
+			pass
+		try:
+			candidates.append(os.environ.get("TEMP") or "")
+		except Exception:
+			pass
+		for folder in candidates:
+			if not folder or not os.path.isdir(folder):
+				continue
+			path = os.path.join(folder, "whatsapp-focus-dump.txt")
+			try:
+				with open(path, "w", encoding="utf-8") as f:
+					f.write(text)
+				return path
+			except Exception:
+				continue
+		return None

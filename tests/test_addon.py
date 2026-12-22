@@ -1,0 +1,696 @@
+# -*- coding: utf-8 -*-
+import ctypes
+import importlib.util
+import os
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from enum import IntEnum
+
+
+# --- Build lightweight NVDA mocks ---
+class FakeRole(IntEnum):
+	DESKTOP = 1
+	WINDOW = 2
+	DIALOG = 3
+	LIST = 4
+	LISTITEM = 5
+	TABLE = 6
+	DATAGRID = 7
+	ROW = 8
+	TABLECELL = 9
+	GROUPING = 10
+	TREEVIEWITEM = 11
+	BUTTON = 12
+	TOGGLEBUTTON = 13
+	SPLITBUTTON = 14
+	MENUBUTTON = 15
+	SLIDER = 16
+	LINK = 17
+	MENU = 18
+	MENUBAR = 19
+	POPUPMENU = 20
+	MENUITEM = 21
+	CHECKBOX = 22
+	RADIOBUTTON = 23
+	COMBOBOX = 24
+	EDITABLETEXT = 25
+	DOCUMENT = 26
+	STATICTEXT = 27
+
+
+class FakeState(IntEnum):
+	SELECTED = 1
+	FOCUSABLE = 2
+	CHECKED = 3
+
+
+class FakeObj:
+	def __init__(self, role, name="", desc="", value=None, app="", location=None, states=None, cls=""):
+		self.role = role
+		self.name = name
+		self.description = desc
+		self.value = value
+		self.appModule = types.SimpleNamespace(appName=app)
+		self.location = location
+		self.states = set(states or ())
+		self.windowClassName = cls
+		self.parent = None
+		self.children = []
+		self.next = None
+		self.previous = None
+		self.treeInterceptor = None
+		self.focused_count = 0
+		self.action_count = 0
+		self.selected_text = ""
+
+	def add_child(self, child):
+		if self.children:
+			prev = self.children[-1]
+			prev.next = child
+			child.previous = prev
+		child.parent = self
+		self.children.append(child)
+		return child
+
+	def setFocus(self):
+		self.focused_count += 1
+		state["focus"] = self
+		if state["plugin"] is not None:
+			state["plugin"].event_gainFocus(self, lambda: None)
+
+	def doAction(self):
+		self.action_count += 1
+
+	def makeTextInfo(self, pos):
+		if pos == "selection" and self.selected_text:
+			return types.SimpleNamespace(text=self.selected_text)
+		return types.SimpleNamespace(text="")
+
+
+class FakeGesture:
+	def __init__(self, *identifiers):
+		self.identifiers = list(identifiers)
+		self.sent = 0
+
+	def send(self):
+		self.sent += 1
+
+
+state = {
+	"fg": None,
+	"focus": None,
+	"nav": None,
+	"messages": [],
+	"browseable": [],
+	"copied": None,
+	"canceled": 0,
+	"call_later": [],
+	"sent_keys": [],
+	"plugin": None,
+}
+
+
+def install_mocks():
+	api = types.ModuleType("api")
+	api.getForegroundObject = lambda: state["fg"]
+	api.getFocusObject = lambda: state["focus"]
+	api.setNavigatorObject = lambda obj: state.__setitem__("nav", obj)
+	api.copyToClip = lambda text: (state.__setitem__("copied", text) or True)
+
+	controlTypes = types.ModuleType("controlTypes")
+	controlTypes.Role = FakeRole
+	controlTypes.State = FakeState
+	controlTypes.roleLabels = {r: r.name.lower() for r in FakeRole}
+
+	core = types.ModuleType("core")
+	core.callLater = lambda delay_ms, fn, *args, **kwargs: state["call_later"].append((delay_ms, fn, args, kwargs))
+
+	globalPluginHandler = types.ModuleType("globalPluginHandler")
+
+	class _GlobalPlugin:
+		def __init__(self):
+			self._custom_map = {}
+
+		def getScript(self, gesture):
+			for gid in gesture.identifiers:
+				if gid.lower() in self._custom_map:
+					return self._custom_map[gid.lower()]
+			return None
+
+		def terminate(self):
+			pass
+
+	globalPluginHandler.GlobalPlugin = _GlobalPlugin
+
+	keyboardHandler = types.ModuleType("keyboardHandler")
+
+	class _KeyboardInputGesture:
+		@classmethod
+		def fromName(cls, name):
+			obj = cls()
+			obj.name = name
+			return obj
+
+		def send(self):
+			state["sent_keys"].append(self.name)
+
+	keyboardHandler.KeyboardInputGesture = _KeyboardInputGesture
+
+	ui = types.ModuleType("ui")
+	ui.message = lambda text: state["messages"].append(text)
+	ui.browseableMessage = lambda text, title="", isHtml=False: state["browseable"].append((title, text, isHtml))
+
+	speech = types.ModuleType("speech")
+	speech.cancelSpeech = lambda: state.__setitem__("canceled", state["canceled"] + 1)
+
+	scriptHandler = types.ModuleType("scriptHandler")
+
+	def script(description="", category="", gesture=None, gestures=None):
+		def decorator(fn):
+			fn.__doc__ = description
+			fn.category = category
+			return fn
+		return decorator
+
+	scriptHandler.script = script
+
+	buildVersion = types.ModuleType("buildVersion")
+	buildVersion.version = "2026.3"
+
+	sys.modules["api"] = api
+	sys.modules["controlTypes"] = controlTypes
+	sys.modules["core"] = core
+	sys.modules["globalPluginHandler"] = globalPluginHandler
+	sys.modules["keyboardHandler"] = keyboardHandler
+	sys.modules["ui"] = ui
+	sys.modules["speech"] = speech
+	sys.modules["scriptHandler"] = scriptHandler
+	sys.modules["buildVersion"] = buildVersion
+
+
+install_mocks()
+
+PLUGIN_PATH = os.path.abspath(
+	os.path.join(os.path.dirname(__file__), "..", "globalPlugins", "whatsAppFocusWalker.py")
+)
+spec = importlib.util.spec_from_file_location("whatsAppFocusWalker", PLUGIN_PATH)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+
+def build_whatsapp_tree(app="whatsapp.root", title="WhatsApp"):
+	desktop = FakeObj(FakeRole.DESKTOP, "Desktop", app="explorer")
+	fg = desktop.add_child(FakeObj(FakeRole.WINDOW, title, app=app, location=(0, 0, 1200, 800)))
+
+	chat_list = fg.add_child(FakeObj(FakeRole.LIST, "Chats", app=app, location=(0, 0, 350, 800)))
+	chat1 = chat_list.add_child(
+		FakeObj(
+			FakeRole.LISTITEM,
+			"Rahul, Hello bhai, 10:15 AM, For more options, press right arrow to open menu.",
+			app=app,
+			location=(0, 50, 350, 110),
+			states={FakeState.SELECTED},
+		)
+	)
+	chat2 = chat_list.add_child(
+		FakeObj(
+			FakeRole.LISTITEM,
+			"Priya, Good morning, 09:00 AM",
+			app=app,
+			location=(0, 110, 350, 170),
+		)
+	)
+
+	msg_list = fg.add_child(FakeObj(FakeRole.LIST, "Messages", app=app, location=(350, 0, 1200, 720)))
+
+	# Message 1: voice note with Play, Slider, Download
+	m1 = msg_list.add_child(
+		FakeObj(
+			FakeRole.LISTITEM,
+			"Rahul: Voice message 0:15, 10:10 AM, Delivered",
+			app=app,
+			location=(360, 100, 900, 180),
+		)
+	)
+	m1_play = m1.add_child(FakeObj(FakeRole.BUTTON, "Play", app=app, location=(370, 120, 410, 160)))
+	m1_slider = m1.add_child(FakeObj(FakeRole.SLIDER, "Seek", value="0:05", app=app, location=(420, 120, 700, 160)))
+	m1_dl = m1.add_child(FakeObj(FakeRole.BUTTON, "Download", app=app, location=(710, 120, 760, 160)))
+	# Duplicate COM wrapper with same role/name/location (different Python id!)
+	m1_dl_dup = m1.add_child(FakeObj(FakeRole.BUTTON, "Download", app=app, location=(710, 120, 760, 160)))
+
+	# Message 2: plain text message with unnamed menu button
+	m2 = msg_list.add_child(
+		FakeObj(
+			FakeRole.LISTITEM,
+			"You: Yeh ek lamba message hai jo line by line padha ja sakta hai, 10:12 AM, Read",
+			app=app,
+			location=(360, 200, 900, 280),
+		)
+	)
+	m2_menu = m2.add_child(FakeObj(FakeRole.BUTTON, "", app=app, location=(850, 210, 880, 240)))
+
+	# Message 3: long text with Read more + React button
+	m3 = msg_list.add_child(
+		FakeObj(
+			FakeRole.LISTITEM,
+			"Rahul: Bahut zaroori update hai aapke liye dhyan se padhiye, 10:15 AM",
+			app=app,
+			location=(360, 300, 900, 380),
+		)
+	)
+	m3_more = m3.add_child(FakeObj(FakeRole.BUTTON, "Read more", app=app, location=(400, 340, 490, 370)))
+	m3_react = m3.add_child(FakeObj(FakeRole.BUTTON, "Add reaction", app=app, location=(500, 340, 540, 370)))
+
+	edit = fg.add_child(FakeObj(FakeRole.EDITABLETEXT, "Type a message", app=app, location=(360, 730, 1100, 790)))
+
+	return types.SimpleNamespace(
+		desktop=desktop,
+		fg=fg,
+		chat_list=chat_list,
+		chat1=chat1,
+		chat2=chat2,
+		msg_list=msg_list,
+		m1=m1,
+		m1_play=m1_play,
+		m1_slider=m1_slider,
+		m1_dl=m1_dl,
+		m1_dl_dup=m1_dl_dup,
+		m2=m2,
+		m2_menu=m2_menu,
+		m3=m3,
+		m3_more=m3_more,
+		m3_react=m3_react,
+		edit=edit,
+	)
+
+
+class TestWhatsAppFocusWalker(unittest.TestCase):
+	def setUp(self):
+		state["messages"].clear()
+		state["browseable"].clear()
+		state["call_later"].clear()
+		state["sent_keys"].clear()
+		state["copied"] = None
+		state["canceled"] = 0
+		state["nav"] = None
+		self.plugin = mod.GlobalPlugin()
+		state["plugin"] = self.plugin
+		self.tree = build_whatsapp_tree()
+		state["fg"] = self.tree.fg
+		state["focus"] = self.tree.m1
+
+	def tearDown(self):
+		self.plugin.terminate()
+		state["plugin"] = None
+
+	def test_dropfiles_struct_size_is_20_bytes(self):
+		self.assertEqual(ctypes.sizeof(mod._DROPFILES), 20)
+
+	def test_no_hijack_in_other_apps(self):
+		for app, title in (
+			("chrome", "WhatsApp - Google Chrome"),
+			("msedge", "(3) WhatsApp - Microsoft Edge"),
+			("firefox", "WhatsApp Web — Mozilla Firefox"),
+			("notepad", "whatsapp notes.txt - Notepad"),
+			("explorer", "WhatsApp"),
+			("code", "whatsAppFocusWalker.py - Visual Studio Code"),
+		):
+			state["fg"] = FakeObj(FakeRole.WINDOW, title, app=app)
+			state["focus"] = FakeObj(FakeRole.DOCUMENT, title, app=app)
+			for key in (
+				"kb:downArrow",
+				"kb:upArrow",
+				"kb:leftArrow",
+				"kb:rightArrow",
+				"kb:enter",
+				"kb:space",
+				"kb:tab",
+				"kb:escape",
+				"kb:nvda+space",
+				"kb:control+space",
+				"kb:shift+space",
+				"kb:f1",
+				"kb:f6",
+				"kb:f11",
+				"kb:control+c",
+			):
+				self.assertIsNone(self.plugin.getScript(FakeGesture(key)), f"Hijacked {key} in {app} ({title})")
+
+	def test_recognizes_all_whatsapp_desktop_hosts(self):
+		for fg_app, focus_app, title in (
+			("whatsapp", "whatsapp", "WhatsApp"),
+			("whatsapp.root", "whatsapp.root", "WhatsApp"),
+			("whatsapp.root", "msedgewebview2", "WhatsApp"),
+			("applicationframehost", "whatsapp", "WhatsApp"),
+			("msedgewebview2", "msedgewebview2", "WhatsApp"),
+		):
+			state["fg"] = FakeObj(FakeRole.WINDOW, title, app=fg_app)
+			state["focus"] = FakeObj(FakeRole.LISTITEM, "msg", app=focus_app)
+			self.assertIsNotNone(self.plugin.getScript(FakeGesture("kb:downArrow")), f"Missed {fg_app}/{focus_app}")
+			self.assertIsNotNone(self.plugin.getScript(FakeGesture("kb:nvda+space")), f"Missed NVDA+Space in {fg_app}/{focus_app}")
+			self.assertIsNotNone(self.plugin.getScript(FakeGesture("kb:control+space")), f"Missed Ctrl+Space in {fg_app}/{focus_app}")
+
+	def test_browse_mode_lets_native_arrows_enter_tab_pass_through(self):
+		self.tree.m1.treeInterceptor = types.SimpleNamespace(passThrough=False)
+		for key in ("kb:downArrow", "kb:upArrow", "kb:leftArrow", "kb:rightArrow", "kb:enter", "kb:space", "kb:tab", "kb:escape", "kb:control+c"):
+			self.assertIsNone(self.plugin.getScript(FakeGesture(key)), f"Blocked Browse Mode key {key}")
+		# Requested combos & shortcuts still work inside WhatsApp even in Browse Mode
+		self.assertIsNotNone(self.plugin.getScript(FakeGesture("kb:nvda+space")))
+		self.assertIsNotNone(self.plugin.getScript(FakeGesture("kb:control+space")))
+		self.assertIsNotNone(self.plugin.getScript(FakeGesture("kb:nvda+shift+space")))
+		self.assertIsNotNone(self.plugin.getScript(FakeGesture("kb:f5")))
+
+	def test_deduplication_ignores_com_wrapper_id_differences(self):
+		controls = mod.collect_controls(self.tree.m1, include_unnamed=True)
+		self.assertEqual(len(controls), 3)
+		self.assertEqual([mod._name(c) for c in controls], ["Play", "Seek", "Download"])
+
+	def test_down_and_up_arrow_walk_without_off_by_one(self):
+		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))  # idx 1 -> Play
+		self.assertEqual(self.plugin._index, 1)
+		self.assertIs(state["nav"], self.tree.m1_play)
+		self.assertIs(state["focus"], self.tree.m1_play)
+		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))  # idx 2 -> Seek
+		self.assertEqual(self.plugin._index, 2)
+		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))  # idx 3 -> Download
+		self.assertEqual(self.plugin._index, 3)
+		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))  # next msg -> m2 idx 0
+		self.assertIs(self.plugin._container, self.tree.m2)
+		self.assertEqual(self.plugin._index, 0)
+
+		# Up Arrow at start of m2 MUST land on last valid stop of m1 (idx 3)
+		self.plugin.script_arrowUp(FakeGesture("kb:upArrow"))
+		self.assertIs(self.plugin._container, self.tree.m1)
+		self.assertEqual(self.plugin._index, 3)
+		self.assertEqual(self.plugin._index, len(self.plugin._stops) - 1)
+		self.assertIs(state["nav"], self.tree.m1_dl)
+		self.assertIn("Pichla message", state["messages"][-1])
+
+		self.plugin.script_activate(FakeGesture("kb:f9"))
+		self.assertEqual(self.tree.m1_dl.action_count, 1)
+
+	def test_left_right_arrows_and_slider_passthrough(self):
+		state["focus"] = self.tree.chat1
+		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
+		self.assertIs(self.plugin._container, self.tree.m3)
+		self.assertEqual(self.plugin._index, 0)
+
+		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
+		self.assertEqual(self.plugin._index, 1)
+		self.assertIs(state["nav"], self.tree.m3_more)
+
+		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
+		self.assertEqual(self.plugin._index, 2)
+		self.assertIs(state["nav"], self.tree.m3_react)
+
+		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
+		self.assertEqual(self.plugin._index, 2)
+		self.assertIn("aakhri hissa", state["messages"][-1])
+
+		self.plugin.script_arrowLeft(FakeGesture("kb:leftArrow"))
+		self.assertEqual(self.plugin._index, 1)
+		self.plugin.script_arrowLeft(FakeGesture("kb:leftArrow"))
+		self.assertEqual(self.plugin._index, 0)
+
+		self.plugin.script_arrowLeft(FakeGesture("kb:leftArrow"))
+		self.assertIs(state["focus"], self.tree.chat1)
+		self.assertIn("Chat list", state["messages"][-1])
+
+		state["focus"] = self.tree.m1_slider
+		g_right = FakeGesture("kb:rightArrow")
+		self.plugin.script_arrowRight(g_right)
+		self.assertEqual(g_right.sent, 1)
+		g_left = FakeGesture("kb:leftArrow")
+		self.plugin.script_arrowLeft(g_left)
+		self.assertEqual(g_left.sent, 1)
+
+	def test_enter_and_space_activate_buttons_and_auto_expand_read_more(self):
+		# Enter on plain message text opens reading window
+		state["focus"] = self.tree.m2
+		self.plugin.script_smartEnter(FakeGesture("kb:enter"))
+		self.assertEqual(len(state["browseable"]), 1)
+		self.assertIn("lamba message", state["browseable"][0][1])
+
+		# Enter on message with Read more auto-expands Read more non-blockingly!
+		self.plugin._reset()
+		state["focus"] = self.tree.m3
+		self.plugin.script_smartEnter(FakeGesture("kb:enter"))
+		self.assertEqual(self.tree.m3_more.action_count, 1)
+		self.assertEqual(len(state["call_later"]), 1)
+
+		# Space on Play button activates Play!
+		self.plugin._reset()
+		state["focus"] = self.tree.m1
+		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))  # idx 1 -> Play
+		self.plugin.script_smartSpace(FakeGesture("kb:space"))
+		self.assertEqual(self.tree.m1_play.action_count, 1)
+
+		# Space & Enter pass through inside edit box
+		state["focus"] = self.tree.edit
+		g_enter = FakeGesture("kb:enter")
+		g_space = FakeGesture("kb:space")
+		self.plugin.script_smartEnter(g_enter)
+		self.plugin.script_smartSpace(g_space)
+		self.assertEqual(g_enter.sent, 1)
+		self.assertEqual(g_space.sent, 1)
+
+	def test_insert_space_opens_context_menu_on_message_and_chat(self):
+		# On message m2 (has unnamed menu button) -> clicks m2_menu!
+		state["focus"] = self.tree.m2
+		script = self.plugin.getScript(FakeGesture("kb:nvda+space"))
+		self.assertEqual(script.__name__, "script_messageMenu")
+		script(FakeGesture("kb:nvda+space"))
+		self.assertEqual(self.tree.m2_menu.action_count, 1)
+
+		# On chat list item (no button inside) -> falls back to Shift+F10!
+		self.plugin._reset()
+		state["focus"] = self.tree.chat1
+		self.plugin.script_messageMenu(FakeGesture("kb:nvda+space"))
+		self.assertEqual(state["sent_keys"][-1], "shift+f10")
+
+		# Shift+Enter in edit box stays a newline (passes through)!
+		state["focus"] = self.tree.edit
+		g_se = FakeGesture("kb:shift+enter")
+		self.plugin.script_messageMenu(g_se)
+		self.assertEqual(g_se.sent, 1)
+
+	def test_ctrl_space_opens_reactions_direct_and_via_menu(self):
+		# m3 has a direct "Add reaction" button -> clicks it directly!
+		state["focus"] = self.tree.m3
+		script = self.plugin.getScript(FakeGesture("kb:control+space"))
+		self.assertEqual(script.__name__, "script_reactToMessage")
+		script(FakeGesture("kb:control+space"))
+		self.assertEqual(self.tree.m3_react.action_count, 1)
+
+		# m2 has no direct React button -> opens m2_menu and schedules delayed React search!
+		self.plugin._reset()
+		state["call_later"].clear()
+		state["focus"] = self.tree.m2
+		self.plugin.script_reactToMessage(FakeGesture("kb:control+space"))
+		self.assertEqual(self.tree.m2_menu.action_count, 1)
+		self.assertEqual(len(state["call_later"]), 1)
+
+	def test_tab_shift_tab_and_escape_flow(self):
+		state["focus"] = self.tree.chat1
+		self.plugin.script_smartTab(FakeGesture("kb:tab"))
+		self.assertIs(self.plugin._container, self.tree.m3)
+
+		self.plugin.script_smartTab(FakeGesture("kb:tab"))
+		self.assertIs(state["focus"], self.tree.edit)
+
+		self.plugin.script_smartShiftTab(FakeGesture("kb:shift+tab"))
+		self.assertIs(self.plugin._container, self.tree.m3)
+
+		self.plugin.script_smartEscape(FakeGesture("kb:escape"))
+		self.assertIs(state["focus"], self.tree.chat1)
+
+	def test_tab_and_escape_pass_through_in_popup_dialog(self):
+		dialog = self.tree.fg.add_child(FakeObj(FakeRole.DIALOG, "Settings", app="whatsapp.root"))
+		btn = dialog.add_child(FakeObj(FakeRole.BUTTON, "Close", app="whatsapp.root"))
+		state["focus"] = btn
+		g_tab = FakeGesture("kb:tab")
+		g_esc = FakeGesture("kb:escape")
+		self.plugin.script_smartTab(g_tab)
+		self.plugin.script_smartEscape(g_esc)
+		self.assertEqual(g_tab.sent, 1)
+		self.assertEqual(g_esc.sent, 1)
+
+	def test_in_chat_list_handles_empty_list(self):
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root")
+		state["fg"] = fg
+		state["focus"] = fg
+		self.plugin._invalidate_cache()
+		self.assertFalse(self.plugin._in_chat_list(fg))
+
+	def test_usage_hint_stripping_keeps_metadata(self):
+		raw = "Rahul, Hello bhai, 10:15 AM, Unread, For more options, press right arrow to open menu."
+		cleaned = mod.strip_usage_hints(raw)
+		self.assertIn("Rahul", cleaned)
+		self.assertIn("Hello bhai", cleaned)
+		self.assertIn("10:15 AM", cleaned)
+		self.assertIn("Unread", cleaned)
+		self.assertNotIn("for more options", cleaned.lower())
+
+	def test_read_message_expands_read_more_non_blocking(self):
+		state["focus"] = self.tree.m3
+		t0 = time.time()
+		self.plugin.script_readMessage(FakeGesture("kb:f3"))
+		elapsed = time.time() - t0
+		self.assertLess(elapsed, 0.2)
+		self.assertEqual(self.tree.m3_more.action_count, 1)
+		self.assertEqual(len(state["call_later"]), 1)
+		delay_ms, fn, args, kwargs = state["call_later"][0]
+		self.assertEqual(delay_ms, 450)
+		fn(*args, **kwargs)
+		self.assertEqual(len(state["browseable"]), 1)
+
+	def test_copy_message_text_respects_edit_box_and_selection(self):
+		state["focus"] = self.tree.m2
+		self.plugin.script_copyMessageText(FakeGesture("kb:control+c"))
+		self.assertIn("lamba message", state["copied"])
+
+		state["focus"] = self.tree.edit
+		g = FakeGesture("kb:control+c")
+		self.plugin.script_copyMessageText(g)
+		self.assertEqual(g.sent, 1)
+
+		self.tree.m2.selected_text = "lamba"
+		state["focus"] = self.tree.m2
+		g2 = FakeGesture("kb:control+c")
+		self.plugin.script_copyMessageText(g2)
+		self.assertEqual(g2.sent, 1)
+
+	def test_copy_file_uses_non_blocking_menu_timer(self):
+		state["focus"] = self.tree.m2
+		t0 = time.time()
+		self.plugin.script_copyFile(FakeGesture("kb:f10"))
+		self.assertLess(time.time() - t0, 0.2)
+		self.assertEqual(self.tree.m2_menu.action_count, 1)
+		self.assertEqual(len(state["call_later"]), 1)
+
+	def test_find_new_download_ignores_temp_and_waits_for_stability(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			before = set()
+			def writer():
+				part = os.path.join(tmp, "video.mp4.crdownload")
+				with open(part, "wb") as f:
+					f.write(b"12345")
+				time.sleep(0.15)
+				final = os.path.join(tmp, "video.mp4")
+				os.replace(part, final)
+				time.sleep(0.1)
+				with open(final, "ab") as f:
+					f.write(b"67890")
+			th = threading.Thread(target=writer, daemon=True)
+			th.start()
+			found = mod.find_new_download(before, tmp, timeout=3.0, poll=0.1)
+			th.join(timeout=2.0)
+			self.assertIsNotNone(found)
+			self.assertTrue(found.endswith("video.mp4"))
+			self.assertEqual(os.path.getsize(found), 10)
+
+	def test_toggle_browser_mode_and_hints_and_help(self):
+		ti = types.SimpleNamespace(passThrough=True)
+		self.tree.m1.treeInterceptor = ti
+		state["focus"] = self.tree.m1
+		script = self.plugin.getScript(FakeGesture("kb:nvda+shift+space"))
+		self.assertEqual(script.__name__, "script_toggleBrowserMode")
+		script(FakeGesture("kb:nvda+shift+space"))
+		self.assertFalse(ti.passThrough)
+		self.assertIn("Browser Mode", state["messages"][-1])
+		script(FakeGesture("kb:f5"))
+		self.assertTrue(ti.passThrough)
+
+		self.assertTrue(self.plugin._silence_hints)
+		self.plugin.script_toggleHints(FakeGesture("kb:control+shift+h"))
+		self.assertFalse(self.plugin._silence_hints)
+
+		self.plugin.script_showHelp(FakeGesture("kb:control+f1"))
+		self.assertEqual(state["browseable"][-1][0], "WhatsApp Focus Walker Help")
+
+	def test_navigation_works_when_message_container_not_focusable(self):
+		def refuse_focus():
+			raise RuntimeError("not focusable")
+		self.tree.m3.setFocus = refuse_focus
+		state["focus"] = self.tree.chat1
+		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
+		self.assertIs(self.plugin._container, self.tree.m3)
+		self.assertIs(state["focus"], self.tree.chat1)
+		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
+		self.assertEqual(self.plugin._index, 1)
+		self.assertIs(state["nav"], self.tree.m3_more)
+		self.plugin.script_arrowLeft(FakeGesture("kb:leftArrow"))
+		self.assertEqual(self.plugin._index, 0)
+		self.plugin.script_arrowLeft(FakeGesture("kb:leftArrow"))
+		self.assertIs(state["focus"], self.tree.chat1)
+		self.assertFalse(self.plugin._walking())
+
+	def test_shift_space_select_and_unselect_message(self):
+		# 1. Message with checkbox (unchecked -> select, checked -> unselect)
+		cb = self.tree.m1.add_child(FakeObj(FakeRole.CHECKBOX, "Select", app="whatsapp.root", location=(362, 120, 380, 140)))
+		state["focus"] = self.tree.m1
+		script = self.plugin.getScript(FakeGesture("kb:shift+space"))
+		self.assertEqual(script.__name__, "script_toggleSelectMessage")
+		script(FakeGesture("kb:shift+space"))
+		self.assertEqual(cb.action_count, 1)
+		self.assertIn("select kiya", state["messages"][-1].lower())
+
+		cb.states.add(FakeState.CHECKED)
+		self.plugin.script_toggleSelectMessage(FakeGesture("kb:shift+space"))
+		self.assertEqual(cb.action_count, 2)
+		self.assertIn("unselect kiya", state["messages"][-1].lower())
+
+		# 2. Message without checkbox -> opens menu and schedules delayed Select search (skipping "Select all"!)
+		self.plugin._reset()
+		state["call_later"].clear()
+		state["focus"] = self.tree.m2
+		self.plugin.script_toggleSelectMessage(FakeGesture("kb:shift+space"))
+		self.assertEqual(self.tree.m2_menu.action_count, 1)
+		self.assertEqual(len(state["call_later"]), 1)
+		# Simulate menu popping up with both "Select all" and "Select messages"
+		menu = self.tree.fg.add_child(FakeObj(FakeRole.POPUPMENU, "Menu", app="whatsapp.root"))
+		select_all = menu.add_child(FakeObj(FakeRole.MENUITEM, "Select all", app="whatsapp.root"))
+		select_msg = menu.add_child(FakeObj(FakeRole.MENUITEM, "Select messages", app="whatsapp.root"))
+		_delay, fn, args, kwargs = state["call_later"][0]
+		fn(*args, **kwargs)
+		self.assertEqual(select_all.action_count, 0)
+		self.assertEqual(select_msg.action_count, 1)
+
+		# 3. Passes through inside edit box
+		state["focus"] = self.tree.edit
+		g = FakeGesture("kb:shift+space")
+		self.plugin.script_toggleSelectMessage(g)
+		self.assertEqual(g.sent, 1)
+
+		# 4. Ctrl+Shift+S optional alias also maps to toggleSelectMessage
+		self.assertEqual(self.plugin.getScript(FakeGesture("kb:control+shift+s")).__name__, "script_toggleSelectMessage")
+
+	def test_dump_writes_diagnostic_file(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			old_temp = os.environ.get("TEMP")
+			old_home = os.environ.get("HOME")
+			os.environ["TEMP"] = tmp
+			os.environ["HOME"] = tmp
+			try:
+				self.plugin.script_dump(FakeGesture("kb:f11"))
+				dump_path = os.path.join(tmp, "whatsapp-focus-dump.txt")
+				self.assertTrue(os.path.isfile(dump_path))
+				with open(dump_path, encoding="utf-8") as f:
+					text = f.read()
+				self.assertIn("WhatsApp Focus Walker 0.6.0", text)
+				self.assertIn("whatsapp.root", text)
+			finally:
+				if old_temp is not None:
+					os.environ["TEMP"] = old_temp
+				else:
+					os.environ.pop("TEMP", None)
+				if old_home is not None:
+					os.environ["HOME"] = old_home
+
+
+if __name__ == "__main__":
+	unittest.main(verbosity=2)

@@ -1,0 +1,61 @@
+name: Windows NVDA Add-on Validation
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test-windows:
+    name: Windows ${{ matrix.arch }} / Python ${{ matrix.python-version }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.11"
+            arch: x86
+          - python-version: "3.13"
+            arch: x64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }} (${{ matrix.arch }})
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          architecture: ${{ matrix.arch }}
+
+      - name: Install configobj (NVDA manifest parser)
+        run: python -m pip install --upgrade configobj
+
+      - name: Compile add-on source
+        run: python -m py_compile globalPlugins/whatsAppFocusWalker.py
+
+      - name: Run NVDA mock logic tests
+        run: python tests/test_addon.py
+
+      - name: Run real Windows native tests (Win32 clipboard, DROPFILES, manifest, zip)
+        run: python tests/test_windows_native.py
+
+      - name: Build and verify .nvda-addon package
+        if: matrix.arch == 'x64'
+        shell: python
+        run: |
+          import os, zipfile
+          out = "whatsAppFocusWalker-0.6.0.nvda-addon"
+          files = ["manifest.ini", "globalPlugins/whatsAppFocusWalker.py", "doc/en/readme.html"]
+          with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for rel in files:
+                  zf.write(rel, arcname=rel)
+          with zipfile.ZipFile(out, "r") as zf:
+              assert zf.testzip() is None
+          print(f"Built {out}: {os.path.getsize(out)} bytes")
+
+      - name: Upload built .nvda-addon artifact
+        if: matrix.arch == 'x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: whatsAppFocusWalker-0.6.0
+          path: whatsAppFocusWalker-0.6.0.nvda-addon

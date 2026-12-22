@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WhatsApp Focus Walker 0.6.0</title>
+<style>
+  body { font-family: sans-serif; max-width: 780px; margin: 24px auto; padding: 0 16px; line-height: 1.55; }
+  h1, h2 { color: #1b5e20; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0 20px; }
+  th, td { border: 1px solid #ccc; padding: 8px 10px; text-align: left; }
+  th { background: #e8f5e9; }
+  code { background: #f4f4f4; padding: 1px 4px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<h1>WhatsApp Focus Walker 0.6.0</h1>
+<p>Ye add-on <strong>WhatsApp Desktop (Microsoft Store / WebView2)</strong> ko bilkul website jaisa aasan banata hai. Koi mushkil shortcut yaad rakhne ki zaroorat nahi — <strong>Arrows, Tab, Enter, Space, Escape aur Space combos</strong> se sab kuch chalta hai.</p>
+
+<h2>Bas yahi simple keys kaafi hain</h2>
+<table>
+  <tr><th>Key</th><th>Kya hoga</th></tr>
+  <tr><td><strong>Down / Up Arrow</strong></td><td>Chat list mein agla / pichla chat. Chat ke andar: message ka naam/text, phir Play, Download, slider, menu, checkbox — ek-ek karke, phir agla / pichla message.</td></tr>
+  <tr><td><strong>Right Arrow</strong></td><td>Chat list se chat ke messages mein jayein. Message ke andar: agla hissa (slider par aage badhayein).</td></tr>
+  <tr><td><strong>Left Arrow</strong></td><td>Message ke pichle hisse par jayein. Pehle hisse par dabane se wapas Chat list par bahar aa jayein (slider par peeche karein).</td></tr>
+  <tr><td><strong>Tab / Shift + Tab</strong></td><td>Chat list &harr; Messages &harr; Message Box mein aasaani se aana-jaana. Menus/dialogs/input box mein normal Tab.</td></tr>
+  <tr><td><strong>Enter / Space</strong></td><td>Chat list mein chat kholein. Play/Download/Read more/link par use chalu karein. Plain message text par <em>Read more</em> apne aap khol kar poora message reading window mein dikhaye.</td></tr>
+  <tr><td><strong>Insert + Space (NVDA+Space)</strong></td><td>Message ya chat ka <strong>Context Menu / More Options</strong> kholein (Reply, Forward, Star, Delete, Download, Mute, Pin...). <em>Shift+Enter</em> bhi yahi kaam karta hai.</td></tr>
+  <tr><td><strong>Ctrl + Space</strong></td><td>Message par <strong>Reactions emoji list</strong> kholein.</td></tr>
+  <tr><td><strong>Shift + Space</strong></td><td>Message <strong>Select / Unselect</strong> karein (multi-select chalu ho to seedha checkbox toggle; warna menu se Select chalu karta hai). <em>Ctrl+Shift+S</em> bhi yahi kaam karta hai.</td></tr>
+  <tr><td><strong>Escape</strong></td><td>Menu/dialog/reading window band karein; chat ke andar se Chat list par wapas jayein.</td></tr>
+</table>
+
+<h2>Space key family (yaad rakhna bahut aasan)</h2>
+<ul>
+  <li><strong>Space</strong>: Open / Play / Download / Read more</li>
+  <li><strong>Shift + Space</strong>: Select / Unselect message</li>
+  <li><strong>Ctrl + Space</strong>: Reactions emoji list</li>
+  <li><strong>Insert + Space</strong> (<code>NVDA+Space</code>): Context Menu / More Options</li>
+</ul>
+
+<h2>Optional Shortcuts (sirf pasand ho to use karein)</h2>
+<table>
+  <tr><th>Shortcut</th><th>Kaam</th></tr>
+  <tr><td><strong>NVDA+Shift+Space</strong> / <strong>F5</strong> / <strong>Alt+B</strong></td><td>Asli Browser Mode (Browse Mode) ON/OFF karein</td></tr>
+  <tr><td><strong>F1</strong></td><td>Aap kahan hain</td></tr>
+  <tr><td><strong>F2</strong> / <strong>Alt+D</strong></td><td>Message likhne ka box</td></tr>
+  <tr><td><strong>F3</strong> / <strong>Ctrl+R</strong> / <strong>Alt+Enter</strong></td><td>Poora message reading window mein (Read more khol kar)</td></tr>
+  <tr><td><strong>F4</strong> / <strong>Alt+Shift+R</strong></td><td>Poori chat reading window mein</td></tr>
+  <tr><td><strong>F6</strong> / <strong>Alt+1</strong></td><td>Chat list par wapas</td></tr>
+  <tr><td><strong>F7</strong> / <strong>F8</strong> (<strong>Alt+2</strong>)</td><td>Pichla / agla hissa ya message</td></tr>
+  <tr><td><strong>F9</strong></td><td>Saamne wale hisse par kaam (Play, Download, Open)</td></tr>
+  <tr><td><strong>F10</strong></td><td>Message ki file download karke clipboard par copy karein (Ctrl+V se paste)</td></tr>
+  <tr><td><strong>Ctrl+C</strong></td><td>Message text copy (edit box ke bahar)</td></tr>
+  <tr><td><strong>Ctrl+Shift+Enter</strong></td><td>Reaction list (Ctrl+Space ka optional shortcut)</td></tr>
+  <tr><td><strong>Ctrl+Shift+S</strong></td><td>Select / Unselect message (Shift+Space ka optional shortcut)</td></tr>
+  <tr><td><strong>Ctrl+Shift+H</strong></td><td>Repetitive usage hints ON/OFF karein</td></tr>
+  <tr><td><strong>Ctrl+F1</strong> / <strong>Alt+Shift+H</strong></td><td>Ye help window kholein</td></tr>
+  <tr><td><strong>F11</strong></td><td>Diagnostic dump (<code>Documents\whatsapp-focus-dump.txt</code>)</td></tr>
+</table>
+
+<h2>Dhyan rakhein</h2>
+<ul>
+  <li>Doosre apps (Chrome, Notepad, Explorer wagairah) mein <code>NVDA+Space</code>, <code>Shift+Space</code> aur baaki saari keys 100% normal rehti hain.</li>
+  <li>Koi key badalni ho to: NVDA menu &gt; Preferences &gt; Input Gestures &gt; <em>WhatsApp Focus Walker</em>.</li>
+  <li>Kuch gadbad lage to WhatsApp mein <strong>F11</strong> dabakar <code>Documents\whatsapp-focus-dump.txt</code> bhej dijiye.</li>
+</ul>
+</body>
+</html>
