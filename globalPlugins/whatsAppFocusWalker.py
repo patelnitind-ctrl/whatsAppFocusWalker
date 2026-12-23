@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WhatsApp Focus Walker 0.6.0 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.6.1 - an NVDA add-on for WhatsApp Desktop.
 
 Simple website-like navigation using just Arrow keys, Tab, Enter, Space, and Escape:
 - Down / Up Arrow: read chat list, or step through message parts (text, Play, Download,
@@ -135,50 +135,52 @@ _USAGE_HINT_PATTERNS = (
 
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
-HELP_TEXT = """WhatsApp Focus Walker 0.6.0 - Bilkul Aasan Guide
+HELP_TEXT = """WhatsApp Focus Walker 0.6.1 - Quick Help Guide
 
-=== Bas inhi keys se sab kuch chalayein (No shortcuts needed!) ===
+=== Simple Controls (no shortcuts required) ===
 - Down / Up Arrow:
-    Chat list mein: agla / pichla chat.
-    Chat ke andar: message ka text, phir Play, Download, slider, menu, checkbox — ek-ek karke aage/peeche.
+    In chat list: move to next / previous chat.
+    In a chat: step through message text, Play/Pause, Download, seek slider, menu, checkbox, then next / previous message.
 - Right Arrow:
-    Chat list se chat ke messages mein jayein; message ke andar agle hisse par jayein (slider par aage badhayein).
+    In chat list: jump into the open chat messages.
+    In a message: move to the next part of this message (on sliders, seek forward).
 - Left Arrow:
-    Message ke pichle hisse par jayein; pehle hisse se wapas Chat list par bahar aayein (slider par peeche karein).
+    In a message: move to the previous part; on part 1, go back to the chat list (on sliders, seek backward).
 - Tab / Shift+Tab:
-    Chat list <-> Messages <-> Message Box mein aasaani se aana-jaana.
+    Move smoothly between Chat List <-> Messages <-> Message Box. Works normally in menus, dialogs, and edit fields.
 - Enter / Space:
-    Chat list mein: chat kholein.
-    Play / Download / Read more / button par: use chalu karein.
-    Message text par: Read more apne aap khol kar poora message reading window mein dikhaye.
-    Message box mein: normal Enter (bhejein) / Space.
-- Insert+Space (NVDA+Space) ya Shift+Enter:
-    Message ya chat ka Context Menu / More Options kholein (Reply, Forward, Star, Delete, Download...).
+    In chat list: Enter opens the selected chat.
+    On a control (Play, Download, Read more, link, button): activates it.
+    On plain message text: automatically expands Read more (if present) and opens the full message in a reading window.
+    In message box: normal Enter (send) and Space.
+- Insert+Space (NVDA+Space) or Shift+Enter:
+    Open the Context Menu / More Options (Reply, Forward, Star, Delete, Download, Mute, Pin, etc.).
+    Shift+Enter stays a new line inside the message box.
 - Ctrl+Space:
-    Message par Reaction emoji list kholein.
+    Open the Reactions emoji picker for the current message.
 - Shift+Space:
-    Message Select / Unselect karein (checkbox toggle, ya menu se Select mode khole).
+    Select or Unselect the current message (toggles its checkbox, or opens the menu and chooses Select).
 - Escape:
-    Menu/dialog band karein, ya messages se Chat list par wapas jayein.
+    Close menus, dialogs, or reading windows. Inside messages, return to the chat list.
 
-=== Optional Shortcuts (sirf pasand ho to use karein) ===
-- NVDA+Shift+Space / F5 / Alt+B: Asli Browser Mode (Browse Mode) ON/OFF karein.
-- F1: Aap kahan hain.
-- F2 / Alt+D: Message box.
-- F3 / Ctrl+R / Alt+Enter: Poora message reading window mein (Read more khol kar).
-- F4 / Alt+Shift+R: Poori chat reading window mein.
-- F6 / Alt+1: Chat list par wapas.
-- F7 / F8 / Alt+2: Pichla / agla hissa ya message.
-- F9: Saamne wale hisse par kaam (Play, Download, Open).
-- F10: Message ki file download karke clipboard par copy (Ctrl+V se paste).
-- Ctrl+C: Message text copy (edit box ke bahar).
-- Ctrl+Shift+Enter: Reaction list (Ctrl+Space ka optional shortcut).
-- Ctrl+Shift+S: Select / Unselect message (Shift+Space ka optional shortcut).
-- Ctrl+Shift+H: Repetitive usage hints ON/OFF.
-- Ctrl+F1 / Alt+Shift+H: Ye help window kholein.
-- F11: Diagnostic dump (Documents\\whatsapp-focus-dump.txt).
+=== Optional Shortcuts ===
+- NVDA+Shift+Space / F5 / Alt+B: Toggle NVDA Browse Mode inside WhatsApp.
+- F1: Announce where you are (window, section, chat or message part).
+- F2 / Alt+D: Jump to the message input box.
+- F3 / Ctrl+R / Alt+Enter: Expand Read more and open the full message in a reading window.
+- F4 / Alt+Shift+R: Open the whole visible chat in a reading window.
+- F6 / Alt+1: Return to the chat list.
+- F7 / F8 / Alt+2: Previous / next message part or message.
+- F9: Activate the current part (Play, Download, Open).
+- F10: Download the message file and copy the file itself to the clipboard (paste with Ctrl+V).
+- Ctrl+C: Copy the current message text to the clipboard (when outside edit box with no selection).
+- Ctrl+Shift+Enter: Open Reactions picker (optional alias for Ctrl+Space).
+- Ctrl+Shift+S: Select or Unselect message (optional alias for Shift+Space).
+- Ctrl+Shift+H: Toggle silencing repetitive WhatsApp usage hints.
+- Ctrl+F1 / Alt+Shift+H: Open this Help window.
+- F11: Write a diagnostic dump to Documents\\whatsapp-focus-dump.txt.
 
-Escape dabakar ye window band karein."""
+Press Escape to close this window."""
 
 # Lowercase gesture identifier -> script method suffix (without "script_").
 _NAV_GESTURES = {
@@ -710,7 +712,7 @@ def describe_control_label(obj, controls=None):
 			try:
 				idx = controls.index(obj)
 				if idx == 0:
-					return "Play ya Pause button"
+					return "Play or Pause button"
 			except Exception:
 				pass
 		if controls and same_element(obj, controls[-1]) and role_is(obj, "BUTTON", "MENUBUTTON", "TOGGLEBUTTON"):
@@ -735,7 +737,7 @@ def format_object_speech(obj, prefix="", controls=None, clean_hints=True):
 	val = _value(obj)
 	if val and val != name:
 		parts.append(val)
-	return ", ".join(p for p in parts if p) or "Khali element"
+	return ", ".join(p for p in parts if p) or "Empty element"
 
 
 def speak_now(text):
@@ -1096,7 +1098,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _start_from(self, message, at_end=False, prefix="Message"):
 		if message is None:
-			speak_now("Koi message nahi mila. Pehle Enter se koi chat kholiye.")
+			speak_now("No message found. Open a chat with Enter first.")
 			return False
 		self._container = message
 		self._stops = self._build_stops(message)
@@ -1212,13 +1214,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				)
 				return True
 			if not cross_message:
-				speak_now("Is message ka aakhri hissa hai. Down Arrow se agle message par jayein.")
+				speak_now("Last part of this message. Press Down Arrow for the next message.")
 				return True
 			nxt = next_message_after(self._container, forward=True)
 			if nxt is None:
-				speak_now("Chat ka aakhri message hai.")
+				speak_now("End of chat messages.")
 				return True
-			return self._start_from(nxt, at_end=False, prefix="Agla message")
+			return self._start_from(nxt, at_end=False, prefix="Next message")
 
 		# Backward
 		if self._index > 0:
@@ -1239,15 +1241,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 		prev = next_message_after(self._container, forward=False)
 		if prev is None:
-			speak_now("Chat ka pehla message hai.")
+			speak_now("First message in chat.")
 			return True
-		return self._start_from(prev, at_end=True, prefix="Pichla message")
+		return self._start_from(prev, at_end=True, prefix="Previous message")
 
 	def _go_to_chat_list(self, fg, announce_prefix="Chat list"):
 		_msg, chat = self._lists(fg, force=True)
 		chat_node, chat_kids = chat
 		if chat_node is None or not chat_kids:
-			speak_now("Chat list nahi mili.")
+			speak_now("Chat list not found.")
 			return False
 		try:
 			focus = api.getFocusObject()
@@ -1273,7 +1275,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			target.setFocus()
 		except Exception:
-			speak_now("Chat list par focus nahi aa paya.")
+			speak_now("Could not move focus to the chat list.")
 			return False
 		self._last_chat = target
 		self._reset()
@@ -1286,14 +1288,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _enter_messages(self, fg):
 		msg_node, kids = self._lists(fg, force=True)[0]
 		if not kids:
-			speak_now("Pehle Enter se koi chat kholiye.")
+			speak_now("Open a chat with Enter first.")
 			return False
 		return self._start_from(kids[-1], at_end=False, prefix="Message")
 
 	def _focus_message_field(self, fg):
 		field = find_editable(fg)
 		if field is None:
-			speak_now("Message likhne ki jagah nahi mili.")
+			speak_now("Message input box not found.")
 			return False
 		try:
 			field.setFocus()
@@ -1301,13 +1303,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			speak_now("Message box")
 			return True
 		except Exception:
-			speak_now("Message box par focus nahi aa paya.")
+			speak_now("Could not focus the message input box.")
 			return False
 
 	def _open_message_window(self, fg, container):
 		text = message_text(container, clean_hints=self._silence_hints)
 		if not text:
-			speak_now("Message ka text nahi mila. F11 se dump bana kar bhejiye.")
+			speak_now("Message text not found. Press F11 to create a diagnostic dump.")
 			return
 		try:
 			ui.browseableMessage(text, "Message", isHtml=False)
@@ -1322,14 +1324,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			elif kids:
 				self._open_message_window(fg, kids[-1])
 			else:
-				speak_now("Message ka text nahi mila.")
+				speak_now("Message text not found.")
 		except Exception:
-			speak_now("Message padhne mein dikkat aayi.")
+			speak_now("Could not read the message.")
 
 	def _read_or_expand_message(self, fg, container):
 		"""Expand 'Read more' automatically if present, then open Browse Mode reading window."""
 		if container is None:
-			speak_now("Koi message nahi mila.")
+			speak_now("No message found.")
 			return
 		_msg, kids = self._lists(fg)[0]
 		idx = -1
@@ -1357,7 +1359,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if attempts_left > 1:
 				core.callLater(300, self._delayed_find_and_select, attempts_left - 1)
 				return
-			speak_now("Select option nahi mila. Menu khul gaya ho to Select chuniye.")
+			speak_now("Select option not found. If the menu opened, choose Select manually.")
 			return
 		self._internal_focus = True
 		try:
@@ -1368,9 +1370,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._internal_focus = False
 		try:
 			button.doAction()
-			speak_now("Message select mode chalu kiya. Ab Down/Up aur Shift+Space se aur message chunein ya hatayein.")
+			speak_now("Selection mode enabled. Use Down/Up Arrow and Shift+Space to select or unselect more messages.")
 		except Exception:
-			speak_now("Select option par focus rakha. Enter dabaiye.")
+			speak_now("Focused Select option. Press Enter.")
 
 	def _delayed_find_and_react(self, attempts_left=3):
 		try:
@@ -1383,9 +1385,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				core.callLater(300, self._delayed_find_and_react, attempts_left - 1)
 				return
 			if _send_key("control+alt+r"):
-				speak_now("Reactions kholne ki koshish ki.")
+				speak_now("Opened reactions shortcut.")
 			else:
-				speak_now("Reaction option nahi mila. Menu khul gaya ho to React chuniye.")
+				speak_now("Reaction option not found. If the menu opened, choose React manually.")
 			return
 		self._internal_focus = True
 		try:
@@ -1396,9 +1398,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._internal_focus = False
 		try:
 			button.doAction()
-			speak_now("Reactions khole.")
+			speak_now("Opened reactions.")
 		except Exception:
-			speak_now("Reaction button par focus rakha. Enter dabaiye.")
+			speak_now("Focused reaction button. Press Enter.")
 
 	def _open_context_menu_for(self, target, is_chat=False, gesture=None):
 		if target is not None:
@@ -1417,7 +1419,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					self._internal_focus = False
 				try:
 					menu_btn.doAction()
-					speak_now("Menu khola.")
+					speak_now("Opened menu.")
 					return True
 				except Exception:
 					pass
@@ -1430,7 +1432,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			finally:
 				self._internal_focus = False
 		if _send_key("shift+f10"):
-			speak_now("Menu khola.")
+			speak_now("Opened menu.")
 			return True
 		if gesture is not None:
 			self._pass_through(gesture)
@@ -1446,7 +1448,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if attempts_left > 1:
 				core.callLater(300, self._delayed_find_and_download, before, folder, attempts_left - 1)
 				return
-			speak_now("Download option nahi mila. Menu khul gaya ho to Download chuniye, warna F11 dabaiye.")
+			speak_now("Download option not found. If the menu opened, choose Download, or press F11 for a dump.")
 			return
 		self._trigger_download(button, before, folder)
 
@@ -1458,9 +1460,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			button.doAction()
 		except Exception:
-			speak_now("Download button chalu nahi hua.")
+			speak_now("Could not activate the Download button.")
 			return
-		speak_now("Download shuru kiya, file ka intezar hai.")
+		speak_now("Download started, waiting for the file.")
 		self._thread = threading.Thread(target=self._wait_for_file, args=(before, folder), daemon=True)
 		self._thread.start()
 
@@ -1470,7 +1472,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			core.callLater(
 				0,
 				ui.message,
-				"File nahi aayi. Ho sakta hai WhatsApp ne Save dialog khola ho; wahan naam chun kar Enter dabaiye.",
+				"No new file detected. If WhatsApp opened a Save dialog, choose a location and press Enter.",
 			)
 			return
 		ok = copy_paths_to_clipboard([found])
@@ -1479,18 +1481,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			core.callLater(
 				0,
 				ui.message,
-				"%s copy ho gayi. Ab folder, mail ya chat mein Ctrl+V dabaiye." % name,
+				"Copied %s to the clipboard. Press Ctrl+V in a folder, email, or chat to paste it." % name,
 			)
 		else:
 			core.callLater(
 				0,
 				ui.message,
-				"%s Downloads folder mein hai, lekin clipboard par nahi rakh paya." % name,
+				"%s was downloaded to Downloads, but could not be placed on the clipboard." % name,
 			)
 
 	def _activate_obj(self, obj, gesture=None, open_text_fallback=False):
 		if obj is None:
-			speak_now("Pehle kisi message ya button par aaiye.")
+			speak_now("Move to a message or button first.")
 			return
 		if not role_is(obj, *CONTROL_ROLES) and open_text_fallback:
 			fg = self._whatsapp_window()
@@ -1507,14 +1509,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			obj.doAction()
 			label = describe_control_label(obj, controls=self._stops[1:] if self._stops else None)
-			speak_now("%s chalu kiya." % label)
+			speak_now("Activated %s." % label)
 			return
 		except Exception:
 			pass
 		if gesture is not None:
 			self._pass_through(gesture)
 		else:
-			speak_now("%s par focus rakha. Enter dabaiye." % describe_control_label(obj))
+			speak_now("Focused %s. Press Enter." % describe_control_label(obj))
 
 	# ------------------------------------------------------------ events
 
@@ -1719,7 +1721,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		container = self._current_container(fg)
 		if container is None:
-			speak_now("Koi message nahi mila.")
+			speak_now("No message found.")
 			return
 		# 1. Direct React button inside the message bubble.
 		react_btn = find_button_by_words(container, REACT_WORDS, max_depth=4, cap=300)
@@ -1733,7 +1735,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._internal_focus = False
 			try:
 				react_btn.doAction()
-				speak_now("Reactions khole.")
+				speak_now("Opened reactions.")
 				return
 			except Exception:
 				pass
@@ -1767,9 +1769,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		finally:
 			self._internal_focus = False
 		if _send_key("control+alt+r"):
-			speak_now("Reactions kholne ki koshish ki.")
+			speak_now("Opened reactions shortcut.")
 		else:
-			speak_now("Reaction option nahi mila.")
+			speak_now("Reaction option not found.")
 
 	@script(
 		description="Shift+Space / Ctrl+Shift+S: select or unselect the current message",
@@ -1787,7 +1789,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		container = self._current_container(fg)
 		if container is None:
-			speak_now("Koi message nahi mila.")
+			speak_now("No message found.")
 			return
 		# 1. If WhatsApp multi-select mode is already active, toggle this message's checkbox.
 		checkbox = find_checkbox(container)
@@ -1802,7 +1804,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._internal_focus = False
 			try:
 				checkbox.doAction()
-				speak_now("Message unselect kiya." if was_checked else "Message select kiya.")
+				speak_now("Message unselected." if was_checked else "Message selected.")
 				return
 			except Exception:
 				self._pass_through(gesture)
@@ -1819,7 +1821,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._internal_focus = False
 			try:
 				select_btn.doAction()
-				speak_now("Message select mode chalu kiya.")
+				speak_now("Selection mode enabled.")
 				return
 			except Exception:
 				pass
@@ -1855,7 +1857,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if _send_key("shift+f10"):
 			core.callLater(400, self._delayed_find_and_select, 3)
 		else:
-			speak_now("Select option nahi mila.")
+			speak_now("Select option not found.")
 
 	@script(
 		description="Tab: move cleanly from chat list to messages to message input box",
@@ -1946,7 +1948,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if fg is None:
 			return self._pass_through(gesture)
 		if self._in_chat_list(fg):
-			speak_now("Chat list mein hain. Enter ya Right Arrow se chat kholiye.")
+			speak_now("In chat list. Press Enter or Right Arrow to open a chat.")
 			return
 		self._step(fg, forward=False, cross_message=True)
 
@@ -1976,7 +1978,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		else:
 			obj = self._current_container(fg)
 		if obj is None:
-			speak_now("Pehle F8 ya Down Arrow se kisi message par aaiye.")
+			speak_now("Move to a message with Down Arrow or F8 first.")
 			return
 		self._activate_obj(obj, gesture=None, open_text_fallback=False)
 
@@ -2005,9 +2007,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			ok = False
 		if ok:
-			speak_now("Message text copy ho gaya.")
+			speak_now("Message text copied.")
 		else:
-			speak_now("Message copy nahi ho paya.")
+			speak_now("Could not copy message text.")
 
 	@script(
 		description="Download and copy the message's file to the clipboard (F10)",
@@ -2019,11 +2021,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		container = self._current_container(fg)
 		if container is None:
-			speak_now("Kisi message par aa jaaiye, phir F10 dabaiye.")
+			speak_now("Move to a message first, then press F10.")
 			return
 		before, folder = snapshot_downloads()
 		if not folder:
-			speak_now("Downloads folder nahi mila.")
+			speak_now("Downloads folder not found.")
 			return
 		button = find_button_by_words(container, DOWNLOAD_WORDS)
 		if button is not None:
@@ -2037,13 +2039,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if buttons:
 				menu = buttons[-1]
 		if menu is None:
-			speak_now("Download nahi mila. Message ka menu khol kar Download chuniye, warna F11 se dump bhejiye.")
+			speak_now("Download button not found. Open the message menu and choose Download, or press F11 for a dump.")
 			return
 		try:
 			menu.setFocus()
 			menu.doAction()
 		except Exception:
-			speak_now("Message menu khul nahi paya.")
+			speak_now("Could not open the message menu.")
 			return
 		core.callLater(450, self._delayed_find_and_download, before, folder, 3)
 
@@ -2083,12 +2085,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if t:
 				lines.append(t)
 		if not lines:
-			speak_now("Chat ke messages nahi mil paye. F11 se dump bana kar bhejiye.")
+			speak_now("Could not find chat messages. Press F11 to create a diagnostic dump.")
 			return
 		try:
 			ui.browseableMessage("\n\n".join(lines), "WhatsApp chat", isHtml=False)
 		except Exception:
-			speak_now("Chat reading window khul nahi payi.")
+			speak_now("Could not open the chat reading window.")
 
 	@script(
 		description="Toggle NVDA Browse Mode inside WhatsApp (NVDA+Shift+Space / F5 / Alt+B)",
@@ -2104,17 +2106,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			focus = None
 		ti = getattr(focus, "treeInterceptor", None) if focus is not None else None
 		if ti is None:
-			speak_now("Is window mein Browse Mode nahi hai; Focus Mode mein Arrows, Enter, Space aur Tab seedha browser jaisa chalega.")
+			speak_now("Browse Mode is not available in this window. Focus Mode already lets you navigate with Arrows, Enter, Space, and Tab.")
 			return
 		try:
 			ti.passThrough = not bool(ti.passThrough)
 			if ti.passThrough:
-				speak_now("Focus Mode ON. Arrows, Enter, Space, Tab se seedha navigate karein.")
+				speak_now("Focus Mode enabled. Navigate with Arrows, Enter, Space, and Tab.")
 			else:
 				self._reset()
-				speak_now("Browser Mode (Browse Mode) ON. Website ki tarah padhein.")
+				speak_now("Browse Mode enabled. Navigate like a standard web page.")
 		except Exception:
-			speak_now("Mode badalne ke liye F5 ya NVDA+Shift+Space dabaiye.")
+			speak_now("Press F5 or NVDA+Shift+Space to toggle Browse Mode.")
 
 	@script(
 		description="Toggle silencing repetitive WhatsApp usage hints (Ctrl+Shift+H)",
@@ -2123,9 +2125,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_toggleHints(self, gesture):
 		self._silence_hints = not self._silence_hints
 		if self._silence_hints:
-			speak_now("Faltu usage hints band kar diye gaye.")
+			speak_now("Repetitive usage hints muted.")
 		else:
-			speak_now("Usage hints wapas chalu kar diye gaye.")
+			speak_now("Repetitive usage hints restored.")
 
 	@script(
 		description="Open simple help guide in a reading window (Ctrl+F1 / Alt+Shift+H)",
@@ -2135,7 +2137,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			ui.browseableMessage(HELP_TEXT, "WhatsApp Focus Walker Help", isHtml=False)
 		except Exception:
-			speak_now("Help window khul nahi payi.")
+			speak_now("Could not open the Help window.")
 
 	@script(
 		description="Say where you are (F1)",
@@ -2184,7 +2186,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_dump(self, gesture):
 		fg = self._whatsapp_window()
 		lines = []
-		lines.append("WhatsApp Focus Walker 0.6.0 diagnostic dump")
+		lines.append("WhatsApp Focus Walker 0.6.1 diagnostic dump")
 		lines.append("NVDA: %s" % (getattr(buildVersion, "version", "unknown") if buildVersion else "unknown"))
 		lines.append("Time: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
 		lines.append("Browse Mode active: %s" % gesture_is_browse_mode())
@@ -2222,9 +2224,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		lines.append(self._describe(container) if container is not None else "none")
 		path = self._write_dump("\n".join(lines))
 		if path:
-			speak_now("Dump likh diya: %s" % path)
+			speak_now("Diagnostic dump saved to: %s" % path)
 		else:
-			speak_now("Dump likh nahi paya.")
+			speak_now("Could not write the diagnostic dump.")
 
 	def _describe(self, obj):
 		if obj is None:

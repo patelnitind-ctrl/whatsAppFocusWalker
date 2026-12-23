@@ -388,7 +388,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(self.plugin._index, 3)
 		self.assertEqual(self.plugin._index, len(self.plugin._stops) - 1)
 		self.assertIs(state["nav"], self.tree.m1_dl)
-		self.assertIn("Pichla message", state["messages"][-1])
+		self.assertIn("Previous message", state["messages"][-1])
 
 		self.plugin.script_activate(FakeGesture("kb:f9"))
 		self.assertEqual(self.tree.m1_dl.action_count, 1)
@@ -409,7 +409,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 
 		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
 		self.assertEqual(self.plugin._index, 2)
-		self.assertIn("aakhri hissa", state["messages"][-1])
+		self.assertIn("last part", state["messages"][-1].lower())
 
 		self.plugin.script_arrowLeft(FakeGesture("kb:leftArrow"))
 		self.assertEqual(self.plugin._index, 1)
@@ -601,7 +601,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(script.__name__, "script_toggleBrowserMode")
 		script(FakeGesture("kb:nvda+shift+space"))
 		self.assertFalse(ti.passThrough)
-		self.assertIn("Browser Mode", state["messages"][-1])
+		self.assertIn("Browse Mode", state["messages"][-1])
 		script(FakeGesture("kb:f5"))
 		self.assertTrue(ti.passThrough)
 
@@ -637,12 +637,12 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(script.__name__, "script_toggleSelectMessage")
 		script(FakeGesture("kb:shift+space"))
 		self.assertEqual(cb.action_count, 1)
-		self.assertIn("select kiya", state["messages"][-1].lower())
+		self.assertIn("message selected", state["messages"][-1].lower())
 
 		cb.states.add(FakeState.CHECKED)
 		self.plugin.script_toggleSelectMessage(FakeGesture("kb:shift+space"))
 		self.assertEqual(cb.action_count, 2)
-		self.assertIn("unselect kiya", state["messages"][-1].lower())
+		self.assertIn("message unselected", state["messages"][-1].lower())
 
 		# 2. Message without checkbox -> opens menu and schedules delayed Select search (skipping "Select all"!)
 		self.plugin._reset()
@@ -683,7 +683,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.6.0", text)
+				self.assertIn("WhatsApp Focus Walker 0.6.1", text)
 				self.assertIn("whatsapp.root", text)
 			finally:
 				for k, v in (("TEMP", old_temp), ("HOME", old_home), ("USERPROFILE", old_userprofile)):
