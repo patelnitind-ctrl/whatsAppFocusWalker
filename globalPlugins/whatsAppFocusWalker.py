@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WhatsApp Focus Walker 0.9.2 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.3 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -80,7 +80,7 @@ except Exception:  # pragma: no cover
 	wx = None
 
 CATEGORY = "WhatsApp Focus Walker"
-ADDON_VERSION = "0.9.2"
+ADDON_VERSION = "0.9.3"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -342,7 +342,7 @@ _USAGE_HINT_PATTERNS = (
 
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
-HELP_TEXT = """WhatsApp Focus Walker 0.9.2 - Quick Help Guide
+HELP_TEXT = """WhatsApp Focus Walker 0.9.3 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -611,23 +611,71 @@ def _app_name(obj):
 		return ""
 
 
+_key_memo = None  # Active dict during a single key press to avoid repeated UIA reads.
+
+
+class _KeyMemoScope:
+	"""Memoise element_key/_runtime_id by object id for the length of one key press."""
+
+	def __enter__(self):
+		global _key_memo
+		self._prev = _key_memo
+		if _key_memo is None:
+			_key_memo = {}
+		return self
+
+	def __exit__(self, *exc):
+		global _key_memo
+		_key_memo = self._prev
+		return False
+
+
+def _runtime_id(obj):
+	"""Return UIA RuntimeId as a tuple if available (memoised within a key press)."""
+	if obj is None:
+		return None
+	memo = _key_memo
+	mkey = ("rid", id(obj)) if memo is not None else None
+	if memo is not None:
+		cached = memo.get(mkey)
+		if cached is not None and cached[0] is obj:
+			return cached[1]
+	rid_tuple = None
+	try:
+		uia = getattr(obj, "UIAElement", None)
+		if uia is not None:
+			raw = uia.GetRuntimeId()
+			if raw:
+				rid_tuple = tuple(raw)
+	except Exception:
+		rid_tuple = None
+	if memo is not None:
+		memo[mkey] = (obj, rid_tuple)
+	return rid_tuple
+
+
 def element_key(obj):
 	"""Stable identity key across distinct Python/COM wrappers for the same UIA node."""
 	if obj is None:
 		return None
-	try:
-		rid = getattr(obj, "UIAElement", None)
-		if rid is not None:
-			runtime_id = rid.GetRuntimeId()
-			if runtime_id:
-				return ("rid", tuple(runtime_id))
-	except Exception:
-		pass
-	try:
-		r = obj.role
-	except Exception:
-		r = None
-	return ("geom", r, _name(obj), _desc(obj), _location(obj))
+	memo = _key_memo
+	mkey = ("ekey", id(obj)) if memo is not None else None
+	if memo is not None:
+		cached = memo.get(mkey)
+		if cached is not None and cached[0] is obj:
+			return cached[1]
+	rid_tuple = _runtime_id(obj)
+	if rid_tuple is not None:
+		key = ("rid", rid_tuple)
+	else:
+		try:
+			r = obj.role
+		except Exception:
+			r = None
+		key = ("geom", r, _name(obj), _desc(obj), _location(obj))
+	if memo is not None:
+		memo[mkey] = (obj, key)
+	return key
 
 
 def same_element(a, b):
@@ -767,16 +815,24 @@ def iter_descendants(obj, max_depth=4, cap=400):
 				stack.append((c, depth + 1))
 
 
-def is_ancestor_of(ancestor, obj):
+def is_ancestor_of(ancestor, obj, max_hops=50):
 	if ancestor is None or obj is None:
 		return False
-	cur = obj
-	for _ in range(50):
-		if cur is None:
-			return False
-		if same_element(cur, ancestor):
-			return True
-		cur = _parent(cur)
+	with _KeyMemoScope():
+		anc_rid = _runtime_id(ancestor)
+		anc_key = None if anc_rid is not None else element_key(ancestor)
+		cur = obj
+		for _ in range(max_hops):
+			if cur is None:
+				return False
+			if cur is ancestor:
+				return True
+			if anc_rid is not None:
+				if _runtime_id(cur) == anc_rid:
+					return True
+			elif anc_key is not None and element_key(cur) == anc_key:
+				return True
+			cur = _parent(cur)
 	return False
 
 
@@ -1116,10 +1172,19 @@ def _chat_header_title(fg, header_node=None):
 	return (win_title, hdr_text)
 
 
-def _cached_list_valid(fg, node):
-	"""True if a cached list node is still alive, non-empty, and belongs to fg."""
+def _cached_list_valid(fg, node, cached_rid=None):
+	"""True if a cached list node is still alive and belongs to fg.
+
+	Fast path: on a cache hit with a stored UIA runtime ID, perform one runtime-id
+	comparison and return immediately. Only fall back to listing children and walking
+	parents when that check fails (or when the UIA element has no runtime ID).
+	"""
 	if node is None:
 		return True
+	if cached_rid is not None:
+		cur_rid = _runtime_id(node)
+		if cur_rid == cached_rid:
+			return True
 	try:
 		if node.role is None:
 			return False
@@ -1555,12 +1620,27 @@ def is_context_menu_trigger(obj):
 	return any(w in label for w in CONTEXT_MENU_BTN_WORDS)
 
 
-def _direct_child_containing(parent, target):
+def _direct_child_containing(parent, target, max_hops=12):
+	"""Single walk up from target to the direct child of parent, capped at max_hops."""
 	if parent is None or target is None:
 		return None
-	for child in _children(parent):
-		if same_element(child, target) or is_ancestor_of(child, target):
-			return child
+	with _KeyMemoScope():
+		parent_rid = _runtime_id(parent)
+		parent_key = None if parent_rid is not None else element_key(parent)
+		prev = None
+		cur = target
+		for _ in range(max_hops):
+			if cur is None:
+				return None
+			if cur is parent:
+				return prev
+			if parent_rid is not None:
+				if _runtime_id(cur) == parent_rid:
+					return prev
+			elif parent_key is not None and element_key(cur) == parent_key:
+				return prev
+			prev = cur
+			cur = _parent(cur)
 	return None
 
 
@@ -1628,11 +1708,14 @@ def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
 		msg_info, chat_info = classify_lists(fg, focus=focus)
 	msg_node, msg_kids = msg_info
 	chat_node, chat_kids = chat_info
-	if msg_node is not None and msg_kids and is_ancestor_of(msg_node, focus):
+	if msg_node is not None and msg_kids and is_ancestor_of(msg_node, focus, max_hops=16):
 		return None
-	if chat_node is not None and chat_kids and is_ancestor_of(chat_node, focus):
+	if chat_node is not None and chat_kids:
 		row = _direct_child_containing(chat_node, focus)
-		return row if row is not None else focus
+		if row is not None:
+			return row
+		if focus is chat_node or same_element(chat_node, focus):
+			return focus
 	# Strict fallback for WebView2 layouts where the chat list lacks a standard LIST role:
 	# require a row role in either outer side pane (LTR/RTL) with a context-menu cue.
 	cur = focus
@@ -2477,6 +2560,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._lists_cache = {}
 		self._cache_gen = 0
 		self._chat_row_cache = {}  # focus_key -> (cache_gen, row_or_none)
+		self._last_chat_list_key = None
+		self._stop_keys = []
+		self._stop_focusable = []
+		self._stops_cache = {}  # (container_key, cache_gen) -> (stops, focusable_flags, stop_keys)
 		self._unfocusable_keys = set()
 		# Latency & cache telemetry for F11 dump
 		self._timings = deque(maxlen=40)
@@ -2692,16 +2779,20 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _reset(self):
 		self._stops = []
+		self._stop_keys = []
+		self._stop_focusable = []
 		self._index = -1
 		self._container = None
 		self._msg_list_node = None
 
 	def _invalidate_cache(self):
-		"""Clear per-window list and focus caches and advance the generation counter."""
+		"""Clear per-window list, stop-list, and focus caches and advance generation."""
 		self._fg_cache = None
 		self._lists_cache.clear()
+		self._stops_cache.clear()
 		self._cache_gen += 1
 		self._chat_row_cache.clear()
+		self._last_chat_list_key = None
 
 	def apply_cache_ttl(self, seconds=None):
 		"""Update the live cache lifetime immediately (no restart) and clear the list cache."""
@@ -2715,16 +2806,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _lists(self, fg, force=False):
 		"""Return ((msg_node, msg_kids), (chat_node, chat_kids)) from per-window cache.
 
-		Cache key is (window_handle_key, self._cache_gen). Before reusing an entry,
-		checks TTL expiry, open-chat header title changes, and whether cached list
-		nodes still exist and still belong to fg.
+		Cache key is (window_handle_key, self._cache_gen). On a hit, checks TTL,
+		open-chat header title, and a single runtime-id comparison per cached list node
+		(falling back to a parent walk only if the runtime-id check fails).
 		"""
 		win_key = self._win_key(fg)
 		cache_key = (win_key, self._cache_gen)
 		now = time.monotonic()
 		entry = None if force else self._lists_cache.get(cache_key)
 		if entry is not None:
-			ts, cached_header, header_node, result = entry
+			ts, cached_header, header_node, result, msg_rid, chat_rid = entry
 			(msg_node, _msg_kids), (chat_node, _chat_kids) = result
 			expired = (now - ts) >= self.CACHE_TTL
 			# Trigger 3: open chat's header title changed.
@@ -2734,8 +2825,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			nodes_ok = (
 				(not expired)
 				and (not header_changed)
-				and _cached_list_valid(fg, msg_node)
-				and _cached_list_valid(fg, chat_node)
+				and _cached_list_valid(fg, msg_node, cached_rid=msg_rid)
+				and _cached_list_valid(fg, chat_node, cached_rid=chat_rid)
 			)
 			# Trigger 5: cache lifetime (self.CACHE_TTL) expired.
 			if not expired and not header_changed and nodes_ok:
@@ -2750,9 +2841,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._last_lists_scan_ms = elapsed_ms
 		self._record_timing("lists_scan", elapsed_ms, cache_hit=False)
 		cur_header = _chat_header_title(fg, header_node)
+		msg_node, chat_node = result[0][0], result[1][0]
+		msg_rid = _runtime_id(msg_node)
+		chat_rid = _runtime_id(chat_node)
+		new_chat_key = ("rid", chat_rid) if chat_rid is not None else (element_key(chat_node) if chat_node is not None else None)
+		if new_chat_key != self._last_chat_list_key:
+			self._chat_row_cache.clear()
+			self._last_chat_list_key = new_chat_key
 		# Keep _cache_gen steady after storing so subsequent lookups hit this entry.
-		self._lists_cache[cache_key] = (now, cur_header, header_node, result)
-		self._chat_row_cache.clear()
+		self._lists_cache[cache_key] = (now, cur_header, header_node, result, msg_rid, chat_rid)
 		return result
 
 	def _index_of_focus(self):
@@ -2760,8 +2857,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			focus = api.getFocusObject()
 		except Exception:
 			return -1
+		if focus is None:
+			return -1
+		fkey = element_key(focus) if self._stop_keys else None
 		for i, stop in enumerate(self._stops):
-			if same_element(stop, focus):
+			if stop is focus:
+				return i
+			if fkey is not None and i < len(self._stop_keys) and self._stop_keys[i] == fkey:
+				return i
+			if not self._stop_keys and same_element(stop, focus):
 				return i
 		return -1
 
@@ -2770,7 +2874,27 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		stops.extend(collect_controls(container, include_unnamed=True))
 		return stops
 
-	def _sync_to_stop(self, stop, focus_control=True):
+	def _get_stops(self, container):
+		"""Return cached (stops, focusable_flags, stop_keys) for (container, _cache_gen)."""
+		if container is None:
+			return [], [], []
+		ckey = element_key(container)
+		cache_key = (ckey, self._cache_gen) if ckey is not None else None
+		if cache_key is not None:
+			cached = self._stops_cache.get(cache_key)
+			if cached is not None:
+				return cached
+		stops = self._build_stops(container)
+		stop_keys = [element_key(s) for s in stops]
+		stop_focusable = [is_focusable(s) for s in stops]
+		entry = (stops, stop_focusable, stop_keys)
+		if cache_key is not None:
+			if len(self._stops_cache) > 64:
+				self._stops_cache.clear()
+			self._stops_cache[cache_key] = entry
+		return entry
+
+	def _sync_to_stop(self, stop, focus_control=True, stop_key=None, known_focusable=None, stop_idx=None):
 		"""Keep NVDA navigator/braille in sync; use keyboard focus only where focusable."""
 		if stop is None:
 			return
@@ -2780,8 +2904,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			pass
 		if not focus_control:
 			return
-		stop_key = element_key(stop)
-		if stop_key in self._unfocusable_keys or not is_focusable(stop):
+		if stop_key is None:
+			stop_key = element_key(stop)
+		if stop_key in self._unfocusable_keys:
+			return
+		focusable = is_focusable(stop) if known_focusable is None else known_focusable
+		if not focusable:
 			return
 		self._internal_focus = True
 		try:
@@ -2789,6 +2917,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			if stop_key is not None:
 				self._unfocusable_keys.add(stop_key)
+			if stop_idx is not None and 0 <= stop_idx < len(self._stop_focusable):
+				self._stop_focusable[stop_idx] = False
 		finally:
 			self._internal_focus = False
 
@@ -2799,13 +2929,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._container = message
 		if msg_list_node is not None:
 			self._msg_list_node = msg_list_node
-		self._stops = self._build_stops(message)
+		self._stops, self._stop_focusable, self._stop_keys = self._get_stops(message)
 		if at_end and len(self._stops) > 1:
 			self._index = len(self._stops) - 1
 		else:
 			self._index = 0
 		stop = self._stops[self._index]
-		self._sync_to_stop(stop, focus_control=True)
+		skey = self._stop_keys[self._index] if self._index < len(self._stop_keys) else None
+		sfocus = self._stop_focusable[self._index] if self._index < len(self._stop_focusable) else None
+		self._sync_to_stop(stop, focus_control=True, stop_key=skey, known_focusable=sfocus, stop_idx=self._index)
 		label = prefix
 		if self._index > 0:
 			label = "%s, %d of %d" % (prefix, self._index + 1, len(self._stops))
@@ -3033,7 +3165,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			msg_node = self._lists(fg)[0][0]
 			if msg_node is not None:
 				self._msg_list_node = msg_node
-			self._stops = self._build_stops(container)
+			self._stops, self._stop_focusable, self._stop_keys = self._get_stops(container)
 			idx = self._index_of_focus()
 			if idx < 0:
 				return self._start_from(container, at_end=(not forward and not cross_message), msg_list_node=msg_node)
@@ -3043,7 +3175,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if self._index + 1 < len(self._stops):
 				self._index += 1
 				stop = self._stops[self._index]
-				self._sync_to_stop(stop)
+				skey = self._stop_keys[self._index] if self._index < len(self._stop_keys) else None
+				sfocus = self._stop_focusable[self._index] if self._index < len(self._stop_focusable) else None
+				self._sync_to_stop(stop, stop_key=skey, known_focusable=sfocus, stop_idx=self._index)
 				self._speak_stop(stop, prefix="%d of %d" % (self._index + 1, len(self._stops)), controls=self._stops[1:])
 				return True
 			if not cross_message:
@@ -3059,7 +3193,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if self._index > 0:
 			self._index -= 1
 			stop = self._stops[self._index]
-			self._sync_to_stop(stop)
+			skey = self._stop_keys[self._index] if self._index < len(self._stop_keys) else None
+			sfocus = self._stop_focusable[self._index] if self._index < len(self._stop_focusable) else None
+			self._sync_to_stop(stop, stop_key=skey, known_focusable=sfocus, stop_idx=self._index)
 			prefix = "Message" if self._index == 0 else "%d of %d" % (self._index + 1, len(self._stops))
 			self._speak_stop(stop, prefix=prefix, controls=self._stops[1:])
 			return True
@@ -3078,16 +3214,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		_msg, chat = self._lists(fg)
 		chat_node, chat_kids = chat
 		if chat_node is None or not chat_kids:
-			_msg, chat = self._lists(fg, force=True)
-			chat_node, chat_kids = chat
-		if chat_node is None or not chat_kids:
 			speak_now("Chat list not found.")
 			return False
 		try:
 			focus = api.getFocusObject()
 		except Exception:
 			focus = None
-		if focus is not None and is_ancestor_of(chat_node, focus):
+		if focus is not None and is_ancestor_of(chat_node, focus, max_hops=16):
 			self._reset()
 			name = self._clean_label(_name(focus))
 			speak_now("%s, %s" % (announce_prefix, name or "item"))
@@ -3107,8 +3240,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _enter_messages(self, fg, prefer_unread=True):
 		msg_node, kids = self._lists(fg)[0]
-		if not kids:
-			msg_node, kids = self._lists(fg, force=True)[0]
 		if not kids:
 			speak_now("Open a chat with Enter first.")
 			return False
@@ -3393,16 +3524,39 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					self._reset()
 					self._was_in_whatsapp = False
 					return
-				self._chat_row_cache.clear()
+				# Keep _chat_row_cache valid unless the window or chat list node changed.
+				win_key = self._win_key(fg) if fg is not None else None
+				if win_key != self._last_fg_hwnd_key:
+					self._invalidate_cache()
+					self._last_fg_hwnd_key = win_key
+				elif win_key is not None:
+					entry = self._lists_cache.get((win_key, self._cache_gen))
+					if entry is not None:
+						_ts, _hdr, _hdr_node, result, _msg_rid, chat_rid = entry
+						chat_node = result[1][0]
+						if chat_node is not None and chat_rid is not None:
+							if _runtime_id(chat_node) != chat_rid:
+								self._invalidate_cache()
+						elif chat_node is None and self._last_chat_list_key is not None:
+							self._chat_row_cache.clear()
+							self._last_chat_list_key = None
 				if self._stops and self._container is not None:
-					keep = same_element(obj, self._container)
+					keep = (obj is self._container)
 					if not keep:
 						for stop in self._stops:
-							if same_element(stop, obj):
+							if stop is obj:
 								keep = True
 								break
+					if not keep and self._stop_keys:
+						okey = element_key(obj)
+						if okey is not None and okey in self._stop_keys:
+							keep = True
+					if not keep and not self._stop_keys:
+						keep = same_element(obj, self._container) or any(
+							same_element(stop, obj) for stop in self._stops
+						)
 					if not keep and self._msg_list_node is not None:
-						keep = is_ancestor_of(self._msg_list_node, obj)
+						keep = is_ancestor_of(self._msg_list_node, obj, max_hops=16)
 					if not keep:
 						self._reset()
 		except Exception:
@@ -3419,10 +3573,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_arrowDown(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			fg = self._whatsapp_window()
-			if fg is None or not self._should_step(fg, allow_slider=True):
-				return self._pass_through(gesture)
-			self._step(fg, forward=True, cross_message=True)
+			with _KeyMemoScope():
+				fg = self._whatsapp_window()
+				if fg is None or not self._should_step(fg, allow_slider=True):
+					return self._pass_through(gesture)
+				self._step(fg, forward=True, cross_message=True)
 		finally:
 			self._record_timing("arrowDown", (time.perf_counter() - t0) * 1000.0)
 
@@ -3433,10 +3588,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_arrowUp(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			fg = self._whatsapp_window()
-			if fg is None or not self._should_step(fg, allow_slider=True):
-				return self._pass_through(gesture)
-			self._step(fg, forward=False, cross_message=True)
+			with _KeyMemoScope():
+				fg = self._whatsapp_window()
+				if fg is None or not self._should_step(fg, allow_slider=True):
+					return self._pass_through(gesture)
+				self._step(fg, forward=False, cross_message=True)
 		finally:
 			self._record_timing("arrowUp", (time.perf_counter() - t0) * 1000.0)
 
@@ -3447,23 +3603,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_arrowRight(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			fg = self._whatsapp_window()
-			if fg is None:
-				return self._pass_through(gesture)
-			try:
-				focus = api.getFocusObject()
-			except Exception:
-				return self._pass_through(gesture)
-			if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
-				return self._pass_through(gesture)
-			if self._chat_row_from_focus(fg, focus) is not None:
-				if self._walking():
-					self._reset()
-				return self._pass_through(gesture)
-			if self._should_step(fg, allow_slider=False):
-				self._step(fg, forward=True, cross_message=False)
-				return
-			self._pass_through(gesture)
+			with _KeyMemoScope():
+				fg = self._whatsapp_window()
+				if fg is None:
+					return self._pass_through(gesture)
+				try:
+					focus = api.getFocusObject()
+				except Exception:
+					return self._pass_through(gesture)
+				if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+					return self._pass_through(gesture)
+				if self._chat_row_from_focus(fg, focus) is not None:
+					if self._walking():
+						self._reset()
+					return self._pass_through(gesture)
+				if self._should_step(fg, allow_slider=False):
+					self._step(fg, forward=True, cross_message=False)
+					return
+				self._pass_through(gesture)
 		finally:
 			self._record_timing("arrowRight", (time.perf_counter() - t0) * 1000.0)
 
@@ -3474,24 +3631,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_arrowLeft(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			fg = self._whatsapp_window()
-			if fg is None:
-				return self._pass_through(gesture)
-			try:
-				focus = api.getFocusObject()
-			except Exception:
-				return self._pass_through(gesture)
-			if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
-				return self._pass_through(gesture)
-			if self._chat_row_from_focus(fg, focus) is not None:
-				if self._walking():
-					self._reset()
-				return self._pass_through(gesture)
-			if self._should_step(fg, allow_slider=False):
-				if not self._step(fg, forward=False, cross_message=False):
-					self._go_to_chat_list(fg)
-				return
-			self._pass_through(gesture)
+			with _KeyMemoScope():
+				fg = self._whatsapp_window()
+				if fg is None:
+					return self._pass_through(gesture)
+				try:
+					focus = api.getFocusObject()
+				except Exception:
+					return self._pass_through(gesture)
+				if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+					return self._pass_through(gesture)
+				if self._chat_row_from_focus(fg, focus) is not None:
+					if self._walking():
+						self._reset()
+					return self._pass_through(gesture)
+				if self._should_step(fg, allow_slider=False):
+					if not self._step(fg, forward=False, cross_message=False):
+						self._go_to_chat_list(fg)
+					return
+				self._pass_through(gesture)
 		finally:
 			self._record_timing("arrowLeft", (time.perf_counter() - t0) * 1000.0)
 
@@ -4236,7 +4394,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		(_msg, kids), _chat = self._lists(fg, force=True)
+		(_msg, kids), _chat = self._lists(fg)
 		if not kids:
 			self._say("No messages found. Open a chat first.")
 			return
@@ -4254,7 +4412,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		_msg, (chat_node, chat_kids) = self._lists(fg, force=True)
+		_msg, (chat_node, chat_kids) = self._lists(fg)
 		if chat_node is None or not chat_kids:
 			self._say("Chat list not found.")
 			return
