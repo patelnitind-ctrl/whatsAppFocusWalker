@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   test-windows:
     name: Windows ${{ matrix.arch }} / Python ${{ matrix.python-version }}
@@ -59,3 +62,10 @@ jobs:
         with:
           name: whatsAppFocusWalker-0.6.1
           path: whatsAppFocusWalker-0.6.1.nvda-addon
+
+      - name: Attach .nvda-addon to v0.6.1-beta release
+        if: matrix.arch == 'x64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload v0.6.1-beta whatsAppFocusWalker-0.6.1.nvda-addon --clobber
