@@ -181,6 +181,15 @@ def install_mocks():
 	buildVersion = types.ModuleType("buildVersion")
 	buildVersion.version = "2026.3"
 
+	config = types.ModuleType("config")
+
+	class _FakeConf(dict):
+		def __init__(self):
+			super().__init__()
+			self.spec = {}
+
+	config.conf = _FakeConf()
+
 	sys.modules["api"] = api
 	sys.modules["controlTypes"] = controlTypes
 	sys.modules["core"] = core
@@ -190,6 +199,7 @@ def install_mocks():
 	sys.modules["speech"] = speech
 	sys.modules["scriptHandler"] = scriptHandler
 	sys.modules["buildVersion"] = buildVersion
+	sys.modules["config"] = config
 
 
 install_mocks()
@@ -297,6 +307,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		state["copied"] = None
 		state["canceled"] = 0
 		state["nav"] = None
+		sys.modules["config"].conf.clear()
 		self.plugin = mod.GlobalPlugin()
 		state["plugin"] = self.plugin
 		self.tree = build_whatsapp_tree()
@@ -410,12 +421,17 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(self.tree.m1_dl.action_count, 1)
 
 	def test_left_right_arrows_and_slider_passthrough(self):
+		# In chat list, Right/Left pass through without touching stepping state.
 		state["focus"] = self.tree.chat1
+		g_chat_right = FakeGesture("kb:rightArrow")
+		self.plugin.script_arrowRight(g_chat_right)
+		self.assertEqual(g_chat_right.sent, 1)
+		self.assertFalse(self.plugin._walking())
+
+		# Inside message list, Right/Left step through parts and Left on part 1 returns to chat list.
+		state["focus"] = self.tree.m3
 		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
 		self.assertIs(self.plugin._container, self.tree.m3)
-		self.assertEqual(self.plugin._index, 0)
-
-		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
 		self.assertEqual(self.plugin._index, 1)
 		self.assertIs(state["nav"], self.tree.m3_more)
 
@@ -444,17 +460,31 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.plugin.script_arrowLeft(g_left)
 		self.assertEqual(g_left.sent, 1)
 
-	def test_enter_and_space_activate_buttons_and_auto_expand_read_more(self):
-		# Enter on plain message text opens reading window
+	def test_enter_passes_through_and_f3_alt_enter_expand_and_space_activates_control(self):
+		# Enter passes through unchanged in chat list, message area, and edit box!
+		for target in (self.tree.chat1, self.tree.m2, self.tree.m3, self.tree.edit):
+			self.plugin._reset()
+			state["browseable"].clear()
+			state["call_later"].clear()
+			state["focus"] = target
+			g_enter = FakeGesture("kb:enter")
+			self.plugin.script_smartEnter(g_enter)
+			self.assertEqual(g_enter.sent, 1)
+			self.assertEqual(len(state["browseable"]), 0)
+			self.assertEqual(len(state["call_later"]), 0)
+			self.assertEqual(self.tree.m3_more.action_count, 0)
+
+		# F3 and Alt+Enter expand Read more & open full message reading window!
 		state["focus"] = self.tree.m2
-		self.plugin.script_smartEnter(FakeGesture("kb:enter"))
+		self.plugin.script_readMessage(FakeGesture("kb:f3"))
 		self.assertEqual(len(state["browseable"]), 1)
 		self.assertIn("lamba message", state["browseable"][0][1])
 
-		# Enter on message with Read more auto-expands Read more non-blockingly!
 		self.plugin._reset()
 		state["focus"] = self.tree.m3
-		self.plugin.script_smartEnter(FakeGesture("kb:enter"))
+		alt_enter_script = self.plugin.getScript(FakeGesture("kb:alt+enter"))
+		self.assertEqual(alt_enter_script.__name__, "script_readMessage")
+		alt_enter_script(FakeGesture("kb:alt+enter"))
 		self.assertEqual(self.tree.m3_more.action_count, 1)
 		self.assertEqual(len(state["call_later"]), 1)
 
@@ -465,14 +495,13 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.plugin.script_smartSpace(FakeGesture("kb:space"))
 		self.assertEqual(self.tree.m1_play.action_count, 1)
 
-		# Space & Enter pass through inside edit box
-		state["focus"] = self.tree.edit
-		g_enter = FakeGesture("kb:enter")
-		g_space = FakeGesture("kb:space")
-		self.plugin.script_smartEnter(g_enter)
-		self.plugin.script_smartSpace(g_space)
-		self.assertEqual(g_enter.sent, 1)
-		self.assertEqual(g_space.sent, 1)
+		# Space passes through on plain text, chat list, and edit box
+		for target in (self.tree.chat1, self.tree.m2, self.tree.edit):
+			self.plugin._reset()
+			state["focus"] = target
+			g_space = FakeGesture("kb:space")
+			self.plugin.script_smartSpace(g_space)
+			self.assertEqual(g_space.sent, 1)
 
 	def test_insert_space_opens_context_menu_on_message_and_chat(self):
 		# On message m2 (has unnamed menu button) -> clicks m2_menu!
@@ -634,11 +663,10 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		def refuse_focus():
 			raise RuntimeError("not focusable")
 		self.tree.m3.setFocus = refuse_focus
-		state["focus"] = self.tree.chat1
+		# Inside message list, navigator stepping works even if container refuses setFocus().
+		state["focus"] = self.tree.m3
 		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
 		self.assertIs(self.plugin._container, self.tree.m3)
-		self.assertIs(state["focus"], self.tree.chat1)
-		self.plugin.script_arrowRight(FakeGesture("kb:rightArrow"))
 		self.assertEqual(self.plugin._index, 1)
 		self.assertIs(state["nav"], self.tree.m3_more)
 		self.plugin.script_arrowLeft(FakeGesture("kb:leftArrow"))
@@ -688,6 +716,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(self.plugin.getScript(FakeGesture("kb:control+shift+s")).__name__, "script_toggleSelectMessage")
 
 	def test_dump_writes_diagnostic_file(self):
+		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))
 		with tempfile.TemporaryDirectory() as tmp:
 			old_temp = os.environ.get("TEMP")
 			old_home = os.environ.get("HOME")
@@ -701,9 +730,13 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.0", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.1", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
+				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True", text)
+				self.assertIn("List cache:", text)
+				self.assertIn("== Key & scan timings (ms) ==", text)
+				self.assertIn("arrowDown", text)
 			finally:
 				for k, v in (("TEMP", old_temp), ("HOME", old_home), ("USERPROFILE", old_userprofile)):
 					if v is not None:
@@ -864,59 +897,49 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.plugin.script_openMetaAISection(FakeGesture("kb:alt+shift+6"))
 		self.assertEqual(meta_btn.action_count, 1)
 
-	def test_right_arrow_and_enter_open_chat_to_unread_never_context_menu(self):
-		# Add an "Open context menu" chevron button inside chat2 (matching real WhatsApp WebView2!)
+	def test_chat_list_arrows_and_enter_pass_through_and_clear_stepping_state(self):
+		# Seed stale message-stepping state (simulating the exact v0.9.0 false first/last message bug!)
+		self.plugin._container = self.tree.m3
+		self.plugin._stops = [self.tree.m3]
+		self.plugin._index = 0
+		self.plugin._msg_list_node = self.tree.msg_list
+
 		chat2_ctx = self.tree.chat2.add_child(
 			FakeObj(FakeRole.BUTTON, "Open context menu", app="whatsapp.root", location=(310, 120, 340, 150))
 		)
 		state["focus"] = self.tree.chat2
-		g_right = FakeGesture("kb:rightArrow")
-		self.plugin.script_arrowRight(g_right)
+		state["messages"].clear()
+		state["sent_keys"].clear()
 
-		# MUST NOT pass Right Arrow through and MUST NOT click "Open context menu"!
-		self.assertEqual(g_right.sent, 0)
-		self.assertEqual(chat2_ctx.action_count, 0)
-		# Instead it activated chat2 and scheduled a non-blocking poll to enter the chat
-		self.assertEqual(self.tree.chat2.action_count, 1)
-		self.assertEqual(len(state["call_later"]), 1)
+		# ALL four arrows in the chat list MUST pass through unchanged, clear stepping state,
+		# send NO Right/Enter/filter keys, and NEVER say "First message" / "End of chat messages"!
+		for key, fn in (
+			("kb:downArrow", self.plugin.script_arrowDown),
+			("kb:upArrow", self.plugin.script_arrowUp),
+			("kb:rightArrow", self.plugin.script_arrowRight),
+			("kb:leftArrow", self.plugin.script_arrowLeft),
+		):
+			# Re-seed stale state before each arrow check to prove every arrow is gated cleanly.
+			self.plugin._container = self.tree.m3
+			self.plugin._stops = [self.tree.m3]
+			self.plugin._index = 0
+			g = FakeGesture(key)
+			fn(g)
+			self.assertEqual(g.sent, 1, f"{key} did not pass through in chat list")
+			self.assertFalse(self.plugin._walking(), f"{key} left stale stepping state")
+			self.assertEqual(chat2_ctx.action_count, 0)
+			self.assertEqual(self.tree.chat2.action_count, 0)
+			self.assertEqual(state["sent_keys"], [])
+		joined = " ".join(state["messages"]).lower()
+		self.assertNotIn("end of chat messages", joined)
+		self.assertNotIn("first message in chat", joined)
 
-		# Simulate Priya's chat loading with an unread divider + unread message
-		self.tree.msg_list.children.clear()
-		self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "Priya: Older message", app="whatsapp.root"))
-		self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "2 unread messages", app="whatsapp.root"))
-		unread_msg = self.tree.msg_list.add_child(
-			FakeObj(FakeRole.LISTITEM, "Priya: Hey, check this out!", app="whatsapp.root")
-		)
-		self.tree.fg.name = "Priya - WhatsApp"
-		_delay, fn, args, kwargs = state["call_later"].pop(0)
-		fn(*args, **kwargs)
-		self.assertIs(self.plugin._container, unread_msg)
-		self.assertIn("First unread message", state["messages"][-1])
-
-		# Pressing Enter on chat1 (already-selected chat, simulating switching back with no unread)
-		self.plugin._reset()
-		state["focus"] = self.tree.chat1
+		# Enter in chat list passes through unchanged (with default onOpenAction='do_nothing', no poll scheduled).
+		state["call_later"].clear()
 		g_enter = FakeGesture("kb:enter")
 		self.plugin.script_smartEnter(g_enter)
 		self.assertEqual(g_enter.sent, 1)
-		self.assertEqual(len(state["call_later"]), 1)
-		self.tree.msg_list.children.clear()
-		self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "Rahul: First msg", app="whatsapp.root"))
-		latest_msg = self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "Rahul: Latest msg", app="whatsapp.root"))
-		self.tree.fg.name = "Rahul - WhatsApp"
-		_delay, fn, args, kwargs = state["call_later"].pop(0)
-		fn(*args, **kwargs)
-		self.assertIs(self.plugin._container, latest_msg)
-		self.assertTrue(state["messages"][-1].startswith("Message,"))
-
-		# Pressing Right Arrow even if focus somehow hit chat2's "Open context menu" button STILL enters chat!
-		self.plugin._reset()
-		state["call_later"].clear()
-		state["focus"] = chat2_ctx
-		g_right2 = FakeGesture("kb:rightArrow")
-		self.plugin.script_arrowRight(g_right2)
-		self.assertEqual(g_right2.sent, 0)
-		self.assertEqual(chat2_ctx.action_count, 0)
+		self.assertEqual(len(state["call_later"]), 0)
 
 	def test_applications_key_opens_chat_context_menu_and_preserves_edit_box(self):
 		chat2_ctx = self.tree.chat2.add_child(
@@ -950,26 +973,192 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertIs(mod.find_chat_row_for(fg, row), row)
 		self.assertIs(mod.find_chat_row_for(fg, ctx), row)
 
-		# Pressing Right Arrow on fallback row does NOT pass through or click context menu
+		# Filter pill in left pane must NEVER be mistaken for a chat row!
+		unread_pill = wrapper.add_child(FakeObj(FakeRole.LISTITEM, "Unread", app="whatsapp.root", location=(10, 40, 80, 70)))
+		self.assertIsNone(mod.find_chat_row_for(fg, unread_pill))
+
+		# Pressing Right Arrow on fallback row passes through (never clicks context menu or calls doAction)
 		state["fg"] = fg
 		state["focus"] = row
 		self.plugin._invalidate_cache()
 		g = FakeGesture("kb:rightArrow")
 		self.plugin.script_arrowRight(g)
-		self.assertEqual(g.sent, 0)
+		self.assertEqual(g.sent, 1)
 		self.assertEqual(ctx.action_count, 0)
-		self.assertEqual(row.action_count, 1)
+		self.assertEqual(row.action_count, 0)
+
+	def test_strict_classify_lists_rejects_filter_bars_and_no_avg_fallback(self):
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		filter_bar = fg.add_child(FakeObj(FakeRole.LIST, "Chat filters", app="whatsapp.root", location=(0, 40, 350, 80)))
+		for label in ("All", "Unread", "Favorites", "Groups"):
+			filter_bar.add_child(FakeObj(FakeRole.LISTITEM, label, app="whatsapp.root"))
+		msg_list = fg.add_child(FakeObj(FakeRole.LIST, "Messages", app="whatsapp.root", location=(350, 0, 1200, 720)))
+		msg_list.add_child(FakeObj(FakeRole.LISTITEM, "Alice: Hello there, 10:00 AM", app="whatsapp.root"))
+
+		# Must NOT pick the filter bar as chat_list!
+		(m_node, _m_kids), (c_node, _c_kids) = mod.classify_lists(fg)
+		self.assertIs(m_node, msg_list)
+		self.assertIsNone(c_node)
+
+		# Unnamed lists must NOT be guessed by avg_name_len or first-two-lists fallbacks!
+		fg2 = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		l1 = fg2.add_child(FakeObj(FakeRole.LIST, "", app="whatsapp.root"))
+		l1.add_child(FakeObj(FakeRole.LISTITEM, "Short item", app="whatsapp.root"))
+		l2 = fg2.add_child(FakeObj(FakeRole.LIST, "", app="whatsapp.root"))
+		l2.add_child(FakeObj(FakeRole.LISTITEM, "A much longer unnamed item entry inside some container", app="whatsapp.root"))
+		(m2, _), (c2, _) = mod.classify_lists(fg2)
+		self.assertIsNone(m2)
+		self.assertIsNone(c2)
+
+		# Also reject an unnamed pill strip (All / Unread / Groups)
+		fg3 = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root")
+		pills = fg3.add_child(FakeObj(FakeRole.LIST, "Chats", app="whatsapp.root"))
+		for label in ("All", "Unread", "Groups"):
+			pills.add_child(FakeObj(FakeRole.LISTITEM, label, app="whatsapp.root"))
+		(_, _), (c3, _) = mod.classify_lists(fg3)
+		self.assertIsNone(c3)
+
+	def test_settings_defaults_spec_and_on_open_action_and_auto_update_gate(self):
+		# Defaults work even when no config section is saved!
+		conf = sys.modules["config"].conf
+		conf.clear()
+		self.assertEqual(mod.get_setting("onOpenAction"), "do_nothing")
+		self.assertIs(mod.get_setting("autoCheckUpdates"), True)
+		self.assertIs(mod.get_setting("showAllChats"), True)
+		# Spec registered properly
+		mod.register_config_spec()
+		self.assertIn(mod.CONFIG_SECTION, conf.spec)
+		for key in ("onOpenAction", "autoCheckUpdates", "showAllChats"):
+			self.assertIn(key, conf.spec[mod.CONFIG_SECTION])
+
+		# Persisting settings via set_setting / get_setting
+		self.assertTrue(mod.set_setting("onOpenAction", "focus_edit"))
+		self.assertEqual(mod.get_setting("onOpenAction"), "focus_edit")
+		# Invalid value safely falls back to do_nothing
+		conf[mod.CONFIG_SECTION]["onOpenAction"] = "bogus"
+		self.assertEqual(mod.get_setting("onOpenAction"), "do_nothing")
+
+		# When autoCheckUpdates is False, _maybe_auto_check_updates does NOT start a thread!
+		mod.set_setting("autoCheckUpdates", False)
+		started = []
+		orig_start = self.plugin.start_update_check
+		self.plugin.start_update_check = lambda manual=False: started.append(manual)
+		try:
+			self.plugin._maybe_auto_check_updates()
+			self.assertEqual(started, [])
+			# When autoCheckUpdates is True, auto-check fires (with manual=False)
+			mod.set_setting("autoCheckUpdates", True)
+			self.plugin._maybe_auto_check_updates()
+			self.assertEqual(started, [False])
+		finally:
+			self.plugin.start_update_check = orig_start
+
+		# onOpenAction='focus_edit' focuses message edit box when Enter opens a chat
+		mod.set_setting("onOpenAction", "focus_edit")
+		state["call_later"].clear()
+		state["focus"] = self.tree.chat2
+		g_enter = FakeGesture("kb:enter")
+		self.plugin.script_smartEnter(g_enter)
+		self.assertEqual(g_enter.sent, 1)  # Enter STILL passes through!
+		self.assertEqual(len(state["call_later"]), 1)
+		self.tree.fg.name = "Priya - WhatsApp"
+		_delay, fn, args, kwargs = state["call_later"].pop(0)
+		fn(*args, **kwargs)
+		self.assertIs(state["focus"], self.tree.edit)
+
+		# onOpenAction='open_chat' opens full chat reading window
+		mod.set_setting("onOpenAction", "open_chat")
+		state["browseable"].clear()
+		self.plugin._apply_open_action(self.tree.fg)
+		self.assertEqual(len(state["browseable"]), 1)
+		self.assertEqual(state["browseable"][0][0], "WhatsApp chat")
+
+	def test_caching_avoids_rewalk_and_no_speech_cancel(self):
+		self.plugin._invalidate_cache()
+		self.plugin._cache_hits = 0
+		self.plugin._cache_misses = 0
+
+		# First lookup scans once; subsequent arrows reuse caches without re-walking!
+		state["focus"] = self.tree.chat1
+		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))
+		self.assertEqual(self.plugin._cache_misses, 1)
+		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))
+		# Moving focus to chat2 checks _lists_cache (cache hit, still only 1 UIA scan!)
+		state["focus"] = self.tree.chat2
+		self.plugin.script_arrowUp(FakeGesture("kb:upArrow"))
+		self.assertEqual(self.plugin._cache_misses, 1)
+		self.assertGreaterEqual(self.plugin._cache_hits, 1)
+
+		# speak_now must NOT cancel speech by default!
+		state["canceled"] = 0
+		mod.speak_now("Hello without cancel")
+		self.assertEqual(state["canceled"], 0)
+		self.assertEqual(state["messages"][-1], "Hello without cancel")
+
+		# Timings recorded and fast (< 150 ms in test harness)
+		self.assertTrue(self.plugin._timings)
+		for _ts, _label, elapsed_ms, _hit in self.plugin._timings:
+			self.assertLess(elapsed_ms, 150.0)
+
+	def test_focus_chat_row_verified_retries_once_and_never_lies(self):
+		# 1. Fails first attempt, succeeds on retry -> announces ACTUAL focused row
+		attempts = {"n": 0}
+		def flaky_focus():
+			attempts["n"] += 1
+			if attempts["n"] == 1:
+				raise RuntimeError("transient WebView2 focus miss")
+			state["focus"] = self.tree.chat2
+		self.tree.chat2.setFocus = flaky_focus
+		state["messages"].clear()
+		ok = self.plugin._focus_chat_row_verified(self.tree.chat2, announce_prefix="Chat list")
+		self.assertTrue(ok)
+		self.assertEqual(attempts["n"], 2)
+		self.assertIn("Priya", state["messages"][-1])
+
+		# 2. Fails BOTH attempts -> does NOT announce row name, reports failure honestly!
+		state["focus"] = self.tree.chat1
+		attempts2 = {"n": 0}
+		def stuck_focus():
+			attempts2["n"] += 1
+			# Leaves focus on chat1 instead of moving to chat2
+		self.tree.chat2.setFocus = stuck_focus
+		state["messages"].clear()
+		ok2 = self.plugin._focus_chat_row_verified(self.tree.chat2, announce_prefix="Chat list")
+		self.assertFalse(ok2)
+		self.assertEqual(attempts2["n"], 2)
+		self.assertNotIn("Priya", state["messages"][-1])
+		self.assertIn("could not focus", state["messages"][-1].lower())
+
+	def test_long_chat_list_down_up_pass_through_reaches_all_chats(self):
+		# Build a long list of 120 chats including old read chats (zero filtering!)
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		cl = fg.add_child(FakeObj(FakeRole.LIST, "Chats", app="whatsapp.root", location=(0, 0, 350, 800)))
+		rows = []
+		for i in range(120):
+			rows.append(cl.add_child(FakeObj(FakeRole.LISTITEM, f"Contact {i:03d}, older message", app="whatsapp.root")))
+		state["fg"] = fg
+		state["focus"] = rows[0]
+		self.plugin._invalidate_cache()
+		for _i in range(5):
+			g_down = FakeGesture("kb:downArrow")
+			self.plugin.script_arrowDown(g_down)
+			self.assertEqual(g_down.sent, 1)
+		state["focus"] = rows[-1]  # Oldest chat scrolled into view
+		g_up = FakeGesture("kb:upArrow")
+		self.plugin.script_arrowUp(g_up)
+		self.assertEqual(g_up.sent, 1)
+		self.assertFalse(self.plugin._walking())
 
 	def test_auto_update_version_compare_payload_and_notification(self):
-		self.assertTrue(mod.is_newer_version("v0.9.1-beta", "0.9.0"))
-		self.assertTrue(mod.is_newer_version("v1.0.0", "0.9.0"))
-		self.assertTrue(mod.is_newer_version("0.10.0", "0.9.0"))
-		self.assertFalse(mod.is_newer_version("v0.9.0-beta", "0.9.0"))
-		self.assertFalse(mod.is_newer_version("v0.8.0-beta", "0.9.0"))
-		self.assertTrue(mod.is_newer_version("0.9.0", "0.9.0-beta"))
+		self.assertTrue(mod.is_newer_version("v0.9.2-beta", "0.9.1"))
+		self.assertTrue(mod.is_newer_version("v1.0.0", "0.9.1"))
+		self.assertTrue(mod.is_newer_version("0.10.0", "0.9.1"))
+		self.assertFalse(mod.is_newer_version("v0.9.1-beta", "0.9.1"))
+		self.assertFalse(mod.is_newer_version("v0.9.0-beta", "0.9.1"))
+		self.assertTrue(mod.is_newer_version("0.9.1", "0.9.1-beta"))
 
 		self.assertTrue(mod._is_safe_github_url("https://api.github.com/repos/patelnitind-ctrl/whatsAppFocusWalker/releases"))
-		self.assertTrue(mod._is_safe_github_url("https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.1-beta/whatsAppFocusWalker-0.9.1.nvda-addon"))
+		self.assertTrue(mod._is_safe_github_url("https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.2-beta/whatsAppFocusWalker-0.9.2.nvda-addon"))
 		self.assertFalse(mod._is_safe_github_url("http://github.com/insecure"))
 		self.assertFalse(mod._is_safe_github_url("https://evil.example.com/file.nvda-addon"))
 
@@ -978,31 +1167,31 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			{
 				"draft": False,
 				"prerelease": True,
-				"tag_name": "v0.9.1-beta",
-				"name": "Beta 0.9.1",
-				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.1-beta",
+				"tag_name": "v0.9.2-beta",
+				"name": "Beta 0.9.2",
+				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.2-beta",
 				"body": "Bug fixes and faster unread jump.",
 				"assets": [
 					{
-						"name": "whatsAppFocusWalker-0.9.1.nvda-addon",
-						"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.1-beta/whatsAppFocusWalker-0.9.1.nvda-addon",
+						"name": "whatsAppFocusWalker-0.9.2.nvda-addon",
+						"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.2-beta/whatsAppFocusWalker-0.9.2.nvda-addon",
 					}
 				],
 			},
 		]
 		parsed = mod.parse_release_payload(payload)
 		self.assertIsNotNone(parsed)
-		self.assertEqual(parsed["version"], "v0.9.1-beta")
-		self.assertEqual(parsed["asset_name"], "whatsAppFocusWalker-0.9.1.nvda-addon")
+		self.assertEqual(parsed["version"], "v0.9.2-beta")
+		self.assertEqual(parsed["asset_name"], "whatsAppFocusWalker-0.9.2.nvda-addon")
 		self.assertIn("Bug fixes", parsed["notes"])
 
 		# Headless update notification speaks and opens browseableMessage
 		state["browseable"].clear()
 		state["messages"].clear()
 		self.plugin._show_update_notification(parsed)
-		self.assertIn("v0.9.1-beta", state["messages"][-1])
+		self.assertIn("v0.9.2-beta", state["messages"][-1])
 		self.assertEqual(len(state["browseable"]), 1)
-		self.assertIn("v0.9.1-beta", state["browseable"][0][0])
+		self.assertIn("v0.9.2-beta", state["browseable"][0][0])
 
 		# Alt+Shift+U is bound inside WhatsApp
 		state["fg"] = self.tree.fg
@@ -1012,9 +1201,9 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		# Update state JSON save/load round-trip
 		with tempfile.TemporaryDirectory() as tmp:
 			st_path = os.path.join(tmp, "updates.json")
-			self.assertTrue(mod.save_update_state({"last_check": 123.5, "skipped_version": "v0.9.1-beta"}, path=st_path))
+			self.assertTrue(mod.save_update_state({"last_check": 123.5, "skipped_version": "v0.9.2-beta"}, path=st_path))
 			loaded = mod.load_update_state(path=st_path)
-			self.assertEqual(loaded["skipped_version"], "v0.9.1-beta")
+			self.assertEqual(loaded["skipped_version"], "v0.9.2-beta")
 			self.assertTrue(loaded["auto_check"])
 
 

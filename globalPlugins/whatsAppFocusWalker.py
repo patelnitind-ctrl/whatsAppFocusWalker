@@ -1,32 +1,33 @@
 # -*- coding: utf-8 -*-
-"""WhatsApp Focus Walker 0.9.0 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.1 - an NVDA add-on for WhatsApp Desktop.
 
-Simple website-like navigation using just Arrow keys, Tab, Enter, Space, and Escape:
-- Down / Up Arrow: read chat list, or step through message parts (text, Play, Download,
+Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
+- Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
+  WhatsApp Desktop so every chat (read and unread, including older scrolled-out chats)
+  stays visible and reachable without triggering WhatsApp's unread filter or "Open context menu".
+- Message area (only when focus is verifiably inside the open chat's message list):
+  Down / Up / Right / Left Arrows step through message parts (text, Play, Download,
   slider, menu, checkbox) and move to the next / previous message.
-- Right Arrow: in chat list, open/enter the selected chat and jump straight to the first
-  unread message (or latest message) instead of focusing "Open context menu". In a
-  message, move to the next part (on sliders, seek forward normally).
-- Left Arrow: previous part of the message; on part 1, go back to the chat list
-  (on sliders, seek backward normally).
-- Tab / Shift+Tab: jump cleanly between Chat List, Messages, and Message Box.
-- Enter / Space: in chat list, open the chat and land straight on the first unread
-  message (or latest message). On a control, activate it. On plain message text,
-  expand Read more & open full message in a reading window.
+- Enter: passes through unchanged everywhere (chat list, messages, message box).
+  Use F3 or Alt+Enter to expand Read more and open the full message in a reading window.
+- F2 / Alt+D: jump straight to the message input box.
+- Tab / Shift+Tab: move between Chat List, Messages, and Message Box.
 - Applications key / Shift+F10 / Insert+Space (NVDA+Space) / Shift+Enter: open
-  context menu / More options (Reply, Forward, Star, Delete, Download, chat options).
+  context menu / More options (stays normal inside edit boxes and dialogs).
 - Ctrl+Space / Ctrl+Shift+Enter: open Reactions list for the current message.
-- Shift+Space / Ctrl+Shift+S: Select or Unselect the current message (toggles checkbox
-  or opens menu -> Select automatically).
+- Shift+Space / Ctrl+Shift+S: Select or Unselect the current message.
 - Escape: close menus/dialogs, or go back to Chat List from messages.
-- Automatic update checks: notifies users when a newer GitHub release is published,
-  with one-click Download & Install (manual check via Alt+Shift+U or NVDA Tools menu).
+- NVDA Menu > Preferences > Settings > WhatsApp Focus Walker:
+  - When WhatsApp opens (also after opening a chat): Do nothing (default),
+    Focus the message edit box, or Open the full chat.
+  - Automatically check for updates (on by default; daily GitHub release check with
+    one-click Download & Install, plus "Check for updates now" button).
+  - Show all chats in the chat list (on by default; never filters, hides, or reorders chats).
 
-All other shortcuts (F1-F12, Alt+D, etc.) remain available as OPTIONAL helpers.
-Browser Mode toggle inside WhatsApp is on NVDA+Shift+Space / F5 / Alt+B.
 Zero interference in any other app (Chrome, Edge, Notepad, Explorer, etc.).
 """
 
+from collections import deque
 import ctypes
 import ctypes.wintypes as wt
 import json
@@ -67,8 +68,10 @@ except Exception:  # pragma: no cover
 
 try:
 	import gui
+	from gui import settingsDialogs
 except Exception:  # pragma: no cover
 	gui = None
+	settingsDialogs = None
 
 try:
 	import wx
@@ -76,13 +79,105 @@ except Exception:  # pragma: no cover
 	wx = None
 
 CATEGORY = "WhatsApp Focus Walker"
-ADDON_VERSION = "0.9.0"
+ADDON_VERSION = "0.9.1"
+CONFIG_SECTION = "whatsAppFocusWalker"
+OPEN_ACTION_CHOICES = (
+	("do_nothing", "Do nothing"),
+	("focus_edit", "Focus the message edit box"),
+	("open_chat", "Open the full chat"),
+)
+OPEN_ACTION_VALUES = tuple(k for k, _label in OPEN_ACTION_CHOICES)
+CONF_SPEC = {
+	"onOpenAction": "option('do_nothing', 'focus_edit', 'open_chat', default='do_nothing')",
+	"autoCheckUpdates": "boolean(default=True)",
+	"showAllChats": "boolean(default=True)",
+}
+DEFAULT_SETTINGS = {
+	"onOpenAction": "do_nothing",
+	"autoCheckUpdates": True,
+	"showAllChats": True,
+}
+
 GITHUB_REPO = "patelnitind-ctrl/whatsAppFocusWalker"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=1"
 GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
 UPDATE_CHECK_INTERVAL_SEC = 24 * 60 * 60
 UPDATE_STARTUP_DELAY_MS = 20000
 UPDATE_HTTP_TIMEOUT_SEC = 8
+
+
+def register_config_spec():
+	"""Register our config.conf.spec section safely without breaking NVDA."""
+	if config is None:
+		return False
+	conf = getattr(config, "conf", None)
+	spec = getattr(conf, "spec", None)
+	if spec is None:
+		return False
+	try:
+		spec[CONFIG_SECTION] = dict(CONF_SPEC)
+		return True
+	except Exception:
+		return False
+
+
+def get_setting(key):
+	"""Read a setting from config.conf with safe defaults when missing or unset."""
+	default = DEFAULT_SETTINGS.get(key)
+	if config is None:
+		return default
+	conf = getattr(config, "conf", None)
+	if conf is None:
+		return default
+	try:
+		section = conf.get(CONFIG_SECTION) if hasattr(conf, "get") else conf[CONFIG_SECTION]
+	except Exception:
+		section = None
+	if section is None:
+		return default
+	try:
+		val = section[key]
+	except Exception:
+		return default
+	if key == "onOpenAction":
+		return val if val in OPEN_ACTION_VALUES else "do_nothing"
+	if key in ("autoCheckUpdates", "showAllChats"):
+		if isinstance(val, bool):
+			return val
+		if isinstance(val, str):
+			low = val.strip().lower()
+			if low in ("true", "1", "yes", "on"):
+				return True
+			if low in ("false", "0", "no", "off"):
+				return False
+			return default
+		if isinstance(val, (int, float)):
+			return bool(val)
+		return default
+	return val if val is not None else default
+
+
+def set_setting(key, value):
+	"""Write a setting into config.conf when available."""
+	if key == "onOpenAction" and value not in OPEN_ACTION_VALUES:
+		value = "do_nothing"
+	if key in ("autoCheckUpdates", "showAllChats"):
+		value = bool(value)
+	if config is None:
+		return False
+	conf = getattr(config, "conf", None)
+	if conf is None:
+		return False
+	try:
+		if CONFIG_SECTION not in conf:
+			conf[CONFIG_SECTION] = {}
+		conf[CONFIG_SECTION][key] = value
+		return True
+	except Exception:
+		return False
+
+
+register_config_spec()
 
 # Applications that must NEVER be treated as WhatsApp Desktop even if a tab or
 # document title contains the word "WhatsApp".
@@ -132,6 +227,17 @@ POPUP_ROLES = ("MENU", "MENUBAR", "POPUPMENU", "DIALOG", "COMBOBOX")
 EDIT_ROLES = ("EDITABLETEXT", "DOCUMENT")
 SPACE_PASSTHROUGH_ROLES = ("EDITABLETEXT", "DOCUMENT", "SLIDER", "CHECKBOX", "RADIOBUTTON", "COMBOBOX")
 UNNAMED_KEEP_ROLES = ("BUTTON", "TOGGLEBUTTON", "SPLITBUTTON", "SLIDER", "MENUBUTTON", "LINK", "CHECKBOX")
+
+# Labels that indicate a chat filter/pill bar (All | Unread | Favorites | Groups),
+# which classify_lists must NEVER mistake for the chat list itself.
+FILTER_BAR_WORDS = (
+	"filter", "chat filters", "unread filter", "favorites", "favourites",
+	"groups", "फ़िल्टर", "फ़ेवरेट", "पसंदीदा", "समूह",
+)
+FILTER_PILL_EXACT = frozenset((
+	"all", "unread", "favorites", "favourites", "groups", "contacts",
+	"non-contacts", "drafts", "सभी", "अपठित", "पसंदीदा", "समूह",
+))
 
 DOWNLOAD_WORDS = ("download", "save", "डाउनलोड", "सेव", "सहेज", "सुरक्षित")
 MENU_WORDS = ("menu", "options", "more", "context", "मेनू", "विकल्प", "और विकल्प")
@@ -211,24 +317,20 @@ _USAGE_HINT_PATTERNS = (
 
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
-HELP_TEXT = """WhatsApp Focus Walker 0.9.0 - Quick Help Guide
+HELP_TEXT = """WhatsApp Focus Walker 0.9.1 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
-- Down / Up Arrow:
-    In chat list: move to next / previous chat.
-    In a chat: step through message text, Play/Pause, Download, seek slider, menu, checkbox, then next / previous message.
-- Right Arrow:
-    In chat list: open / enter the selected chat and land on the first unread message (or latest message) instead of focusing "Open context menu".
-    In a message: move to the next part of this message (on sliders, seek forward).
-- Left Arrow:
-    In a message: move to the previous part; on part 1, go back to the chat list (on sliders, seek backward).
+- Down / Up / Left / Right Arrow:
+    In chat list: pass straight through to WhatsApp so every chat (read and unread, including older scrolled-out chats) stays visible and reachable. Never triggers the unread filter or "Open context menu".
+    In messages (when focus is inside the open chat's message list): step through message text, Play/Pause, Download, seek slider, menu, checkbox, and next / previous message. On sliders, Left/Right seek normally.
+- Enter:
+    Passes through unchanged everywhere (chat list, messages, message box) so Enter keeps WhatsApp's normal behavior.
+    After a chat opens, focus follows your "When WhatsApp opens" setting (Do nothing by default).
+- Space:
+    In chat list and edit boxes: passes through unchanged.
+    On a focused message control (Play, Download, Read more, link, button): activates it.
 - Tab / Shift+Tab:
     Move smoothly between Chat List <-> Messages <-> Message Box. Works normally in menus, dialogs, and edit fields.
-- Enter / Space:
-    In chat list: Enter opens the selected chat and automatically lands on the first unread message (or latest message).
-    On a control (Play, Download, Read more, link, button): activates it.
-    On plain message text: automatically expands all Read more sections and opens the full message in a reading window.
-    In message box: normal Enter (send) and Space.
 - Applications key / Shift+F10 / Insert+Space (NVDA+Space) / Shift+Enter:
     Open the Context Menu / More Options (Reply, Forward, Star, Delete, Download, Mute, Pin, etc.).
     Shift+Enter stays a new line inside the message box; Applications/Shift+F10 stays normal inside edit boxes.
@@ -239,16 +341,20 @@ HELP_TEXT = """WhatsApp Focus Walker 0.9.0 - Quick Help Guide
 - Escape:
     Close menus, dialogs, or reading windows. Inside messages, return to the chat list.
 
-=== Updates ===
-- Automatic daily update check: notifies you when a newer GitHub release is available, with one-click Download & Install.
-- Alt+Shift+U (or NVDA Menu -> Tools -> Check for WhatsApp Focus Walker updates): check for updates immediately.
+=== Settings & Updates ===
+- Open NVDA Menu -> Preferences -> Settings -> WhatsApp Focus Walker:
+  - When WhatsApp opens (also after opening a chat): Do nothing (default), Focus the message edit box, or Open the full chat.
+  - Automatically check for updates: On by default (checks GitHub daily for new releases including betas).
+  - Check for updates now button: matches Alt+Shift+U and the NVDA Tools menu entry.
+  - Show all chats in the chat list: On by default (never filters, hides, or reorders chats).
 
-=== Login, Unread & All-in-One Features (optional) ===
+=== Login, Reading, Unread & All-in-One Features (optional) ===
+- F3 / Alt+Enter: Expand all Read more sections and open the full message in a Browse Mode reading window.
+- Ctrl+R: Expand all Read more sections and speak the full message aloud directly.
+- F2 / Alt+D: Jump directly to the message input box.
 - F12: Read the "Link with phone number" 8-character pairing code clearly character-by-character and copy it to the clipboard.
 - Alt+3: Jump to the first unread message in the open chat.
-- Alt+U: Jump to the next unread chat in the chat list.
-- Ctrl+R: Expand all Read more sections and speak the full message aloud directly.
-- F3 / Alt+Enter: Expand all Read more sections and open the full message in a Browse Mode reading window.
+- Alt+U: Jump to the next unread chat in the chat list (does not filter the list).
 - Alt+T: Read the current open chat title.
 - Alt+Shift+P: Toggle phone number filtering (hides cluttered unsaved international phone numbers).
 - Alt+Shift+L: Repeat the last spoken message aloud.
@@ -259,9 +365,9 @@ HELP_TEXT = """WhatsApp Focus Walker 0.9.0 - Quick Help Guide
 - Alt+Shift+1 / 2 / 3 / 4 / 5 / 6: Jump to Chats / Status (Updates) / Communities / Channels / Calls / Meta AI.
 
 === More Optional Shortcuts ===
+- Alt+Shift+U: Check for updates immediately.
 - NVDA+Shift+Space / F5 / Alt+B: Toggle NVDA Browse Mode inside WhatsApp.
 - F1: Announce where you are (and mention pairing code if on the login screen).
-- F2 / Alt+D: Jump to the message input box.
 - F4 / Alt+Shift+R: Open the whole visible chat in a reading window.
 - F6 / Alt+1: Return to the chat list.
 - F7 / F8 / Alt+2: Previous / next message part or message.
@@ -272,7 +378,7 @@ HELP_TEXT = """WhatsApp Focus Walker 0.9.0 - Quick Help Guide
 - Ctrl+Shift+S: Select or Unselect message (alias for Shift+Space).
 - Ctrl+Shift+H: Toggle silencing repetitive WhatsApp usage hints.
 - Ctrl+F1 / Alt+Shift+H: Open this Help window.
-- F11: Write a diagnostic dump to Documents\\whatsapp-focus-dump.txt (redacts login pairing codes).
+- F11: Write a diagnostic dump to Documents\\whatsapp-focus-dump.txt (includes key/scan timings and redacts login pairing codes).
 
 Press Escape to close this window."""
 
@@ -674,49 +780,93 @@ def avg_name_len(kids):
 	return sum(len(x) for x in names) / float(max(1, len(names)))
 
 
-def find_lists(foreground):
+def _list_role_label(node):
+	return (_name(node) + " " + _desc(node)).lower().strip()
+
+
+def _is_filter_bar(node, kids):
+	"""Return True for WhatsApp's chat filter strip (All / Unread / Favorites / Groups)."""
+	label = _list_role_label(node)
+	if label and any(w in label for w in FILTER_BAR_WORDS):
+		return True
+	if not kids:
+		return False
+	# If almost every item is a short filter pill word, it is NOT the chat list.
+	sample = kids[:8]
+	pill_hits = 0
+	for k in sample:
+		kn = _name(k).lower().strip()
+		if kn in FILTER_PILL_EXACT or any(kn == w for w in ("all", "unread", "favorites", "groups")):
+			pill_hits += 1
+	if len(sample) >= 2 and pill_hits >= max(2, (len(sample) + 1) // 2):
+		return True
+	return False
+
+
+def _match_list_kind(node):
+	"""Classify a list node solely by explicit semantic name/description."""
+	label = _list_role_label(node)
+	if not label:
+		return None
+	if any(w in label for w in FILTER_BAR_WORDS):
+		return "filter"
+	if any(w in label for w in ("message list", "messages", "संदेश सूची", "संदेश")):
+		return "messages"
+	if any(w in label for w in ("chat list", "chats", "conversations", "recent chats", "चैट सूची", "चैट")):
+		return "chats"
+	return None
+
+
+def find_lists(foreground, max_depth=14, cap=900, fast_stop=False):
+	"""Find non-empty list containers with bounded UIA traversal."""
 	out = []
-	for node, _depth in iter_descendants(foreground, max_depth=20, cap=2500):
-		if role_is(node, *LIST_ROLES):
-			kids = _children(node)
-			if kids:
-				out.append((node, kids))
+	found_msg = False
+	found_chat = False
+	for node, _depth in iter_descendants(foreground, max_depth=max_depth, cap=cap):
+		if not role_is(node, *LIST_ROLES):
+			continue
+		kids = _children(node)
+		if not kids:
+			continue
+		out.append((node, kids))
+		if fast_stop:
+			kind = _match_list_kind(node)
+			if kind == "messages":
+				found_msg = True
+			elif kind == "chats" and not _is_filter_bar(node, kids):
+				found_chat = True
+			if found_msg and found_chat:
+				break
 	return out
 
 
-def classify_lists(foreground):
-	"""Return ((message_list, message_items), (chat_list, chat_items))."""
-	lists = find_lists(foreground)
+def classify_lists(foreground, max_depth=14, cap=900):
+	"""Return ((message_list, message_items), (chat_list, chat_items)).
+
+	Strict classification: matches explicit semantic list labels and rejects
+	chat filter strips (All / Unread / Favorites / Groups). Never guesses using
+	avg_name_len or arbitrary first-two-lists fallbacks so a filter bar or wrong
+	container can never be mistaken for the chat list or message list.
+	"""
+	lists = find_lists(foreground, max_depth=max_depth, cap=cap, fast_stop=True)
 	if not lists:
 		return (None, []), (None, [])
 	msg_match = None
 	chat_match = None
 	for pair in lists:
-		label = (_name(pair[0]) + " " + _desc(pair[0])).lower()
-		if msg_match is None and any(w in label for w in ("message list", "messages", "संदेश सूची", "संदेश")):
+		node, kids = pair
+		if _is_filter_bar(node, kids):
+			continue
+		kind = _match_list_kind(node)
+		if kind == "messages" and msg_match is None:
 			msg_match = pair
-		elif chat_match is None and any(w in label for w in ("chat list", "chats", "conversations", "recent chats", "चैट सूची", "चैट")):
+		elif kind == "chats" and chat_match is None:
 			chat_match = pair
-	if msg_match is not None and chat_match is not None:
-		return msg_match, chat_match
-	if len(lists) == 1:
-		if msg_match is not None:
-			return msg_match, (None, [])
-		if chat_match is not None:
-			return (None, []), chat_match
-		node, kids = lists[0]
-		# Single visible list fallback: shorter labels are chats, longer text entries are messages.
-		if avg_name_len(kids) < 25:
-			return (None, []), (node, kids)
-		return (node, kids), (None, [])
-	if msg_match is not None:
-		others = [p for p in lists if p is not msg_match]
-		return msg_match, others[0]
-	if chat_match is not None:
-		others = [p for p in lists if p is not chat_match]
-		return others[0], chat_match
-	lists.sort(key=lambda item: avg_name_len(item[1]), reverse=True)
-	return lists[0], lists[1]
+		if msg_match is not None and chat_match is not None:
+			break
+	return (msg_match if msg_match is not None else (None, [])), (
+		chat_match if chat_match is not None else (None, [])
+	)
 
 
 def is_selected(obj):
@@ -727,6 +877,20 @@ def is_selected(obj):
 		return selected in obj.states
 	except Exception:
 		return False
+
+
+def is_focusable(obj):
+	"""Return True when obj advertises FOCUSABLE state (or is a known focusable control)."""
+	if obj is None:
+		return False
+	focusable = getattr(controlTypes.State, "FOCUSABLE", None)
+	try:
+		states = obj.states
+		if focusable is not None and states:
+			return focusable in states
+	except Exception:
+		pass
+	return role_is(obj, *CONTROL_ROLES, *EDIT_ROLES)
 
 
 def selected_child(kids):
@@ -777,17 +941,32 @@ def _has_chat_row_context_menu_cue(obj):
 	label = (_name(obj) + " " + _desc(obj)).lower()
 	if any(w in label for w in ("open context menu", "for more options", "press right arrow", "अधिक विकल्पों के लिए")):
 		return True
-	for node, _depth in iter_descendants(obj, max_depth=3, cap=60):
+	for node, _depth in iter_descendants(obj, max_depth=3, cap=40):
 		if is_context_menu_trigger(node):
 			return True
 	return False
 
 
+def _is_filter_pill_obj(obj):
+	if obj is None:
+		return False
+	if not role_is(obj, "BUTTON", "TOGGLEBUTTON", "RADIOBUTTON", "TAB", "LISTITEM"):
+		return False
+	label = (_name(obj) + " " + _desc(obj)).lower().strip()
+	if not label:
+		return False
+	if label in FILTER_PILL_EXACT:
+		return True
+	return any(w in label for w in ("unread filter", "chat filter", "filter by"))
+
+
 def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
-	"""Return the chat-list row containing focus (even if focus hit its menu chevron)."""
+	"""Return the chat-list row containing focus (never a filter pill or message row)."""
 	if fg is None or focus is None:
 		return None
 	if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+		return None
+	if _is_filter_pill_obj(focus):
 		return None
 	if msg_info is None or chat_info is None:
 		msg_info, chat_info = classify_lists(fg)
@@ -798,7 +977,8 @@ def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
 	if chat_node is not None and chat_kids and is_ancestor_of(chat_node, focus):
 		row = _direct_child_containing(chat_node, focus)
 		return row if row is not None else focus
-	# Fallback for WebView2 layouts where the chat list uses a non-standard container role.
+	# Strict fallback for WebView2 layouts where the chat list lacks a standard LIST role:
+	# require a row role in the left pane with an explicit context-menu cue (never a filter pill).
 	cur = focus
 	if is_context_menu_trigger(cur):
 		cur = _parent(cur)
@@ -806,7 +986,7 @@ def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
 		if cur is None or role_is(cur, "DESKTOP", "WINDOW"):
 			break
 		if role_is(cur, *MESSAGE_ROLES):
-			if _in_left_pane(fg, cur) and _has_chat_row_context_menu_cue(cur):
+			if _in_left_pane(fg, cur) and not _is_filter_pill_obj(cur) and _has_chat_row_context_menu_cue(cur):
 				return cur
 			break
 		cur = _parent(cur)
@@ -1065,12 +1245,12 @@ def format_object_speech(obj, prefix="", controls=None, clean_hints=True, clean_
 	return ", ".join(p for p in parts if p) or "Empty element"
 
 
-def speak_now(text):
-	try:
-		if speech is not None:
+def speak_now(text, cancel=False):
+	if cancel and speech is not None:
+		try:
 			speech.cancelSpeech()
-	except Exception:
-		pass
+		except Exception:
+			pass
 	try:
 		ui.message(text)
 	except Exception:
@@ -1472,17 +1652,110 @@ def download_addon_file(download_url, asset_name="", dest_dir=None, timeout=30):
 		return None
 
 
+# ---------------------------------------------------------------- settings panel
+
+_active_plugin = None
+_SETTINGS_PANEL_CLS = None
+
+
+def _build_settings_panel_class():
+	if gui is None or settingsDialogs is None or wx is None:
+		return None
+	base_cls = getattr(settingsDialogs, "AutoSettingsPanel", None) or getattr(
+		settingsDialogs, "SettingsPanel", None
+	)
+	if base_cls is None:
+		return None
+
+	class WhatsAppFocusWalkerSettingsPanel(base_cls):
+		title = CATEGORY
+
+		def makeSettings(self, settingsSizer):
+			gui_helper = getattr(gui, "guiHelper", None)
+			if gui_helper is not None:
+				helper = gui_helper.BoxSizerHelper(self, sizer=settingsSizer)
+				choices = [label for _val, label in OPEN_ACTION_CHOICES]
+				self._openActionChoice = helper.addLabeledControl(
+					"When WhatsApp &opens (also after opening a chat):",
+					wx.Choice,
+					choices=choices,
+				)
+				self._autoUpdateCheck = helper.addItem(
+					wx.CheckBox(self, label="&Automatically check for updates")
+				)
+				self._checkNowBtn = helper.addItem(
+					wx.Button(self, label="&Check for updates now")
+				)
+				self._showAllChatsCheck = helper.addItem(
+					wx.CheckBox(self, label="&Show all chats in the chat list")
+				)
+			else:
+				lbl = wx.StaticText(
+					self,
+					label="When WhatsApp &opens (also after opening a chat):",
+				)
+				choices = [label for _val, label in OPEN_ACTION_CHOICES]
+				self._openActionChoice = wx.Choice(self, choices=choices)
+				self._autoUpdateCheck = wx.CheckBox(
+					self, label="&Automatically check for updates"
+				)
+				self._checkNowBtn = wx.Button(self, label="&Check for updates now")
+				self._showAllChatsCheck = wx.CheckBox(
+					self, label="&Show all chats in the chat list"
+				)
+				settingsSizer.Add(lbl, 0, wx.ALL, 4)
+				settingsSizer.Add(self._openActionChoice, 0, wx.EXPAND | wx.ALL, 4)
+				settingsSizer.Add(self._autoUpdateCheck, 0, wx.ALL, 4)
+				settingsSizer.Add(self._checkNowBtn, 0, wx.ALL, 4)
+				settingsSizer.Add(self._showAllChatsCheck, 0, wx.ALL, 4)
+
+			cur_action = get_setting("onOpenAction")
+			idx = 0
+			for i, (val, _label) in enumerate(OPEN_ACTION_CHOICES):
+				if val == cur_action:
+					idx = i
+					break
+			self._openActionChoice.SetSelection(idx)
+			self._autoUpdateCheck.SetValue(bool(get_setting("autoCheckUpdates")))
+			self._showAllChatsCheck.SetValue(bool(get_setting("showAllChats")))
+			self._checkNowBtn.Bind(wx.EVT_BUTTON, self._onCheckForUpdates)
+
+		def _onCheckForUpdates(self, evt=None):
+			plugin = _active_plugin
+			if plugin is not None:
+				plugin.start_update_check(manual=True)
+			else:
+				speak_now("WhatsApp Focus Walker is not active.")
+
+		def onSave(self):
+			sel = self._openActionChoice.GetSelection()
+			action = OPEN_ACTION_CHOICES[sel][0] if 0 <= sel < len(OPEN_ACTION_CHOICES) else "do_nothing"
+			set_setting("onOpenAction", action)
+			set_setting("autoCheckUpdates", bool(self._autoUpdateCheck.GetValue()))
+			set_setting("showAllChats", bool(self._showAllChatsCheck.GetValue()))
+
+	return WhatsAppFocusWalkerSettingsPanel
+
+
+_SETTINGS_PANEL_CLS = _build_settings_panel_class()
+
+
 # ---------------------------------------------------------------- plugin
 
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
-	CACHE_TTL = 1.5
+	CACHE_TTL = 5.0
+	WIN_CACHE_TTL = 0.5
 
 	def __init__(self):
+		global _active_plugin
 		super().__init__()
+		register_config_spec()
+		_active_plugin = self
 		self._stops = []
 		self._index = -1
 		self._container = None
+		self._msg_list_node = None
 		self._last_chat = None
 		self._thread = None
 		self._update_thread = None
@@ -1492,15 +1765,47 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._silence_hints = True
 		self._filter_phones = False
 		self._last_spoken = ""
-		self._lists_cache = None  # (timestamp, hwnd_key, (msg_tuple, chat_tuple))
+		self._was_in_whatsapp = False
+		# High-speed caches (invalidated cleanly on foreground/focus/chat change)
+		self._fg_cache = None  # (timestamp, fg_obj, focus_obj, is_wa)
+		self._lists_cache = None  # (timestamp, cache_key, (msg_tuple, chat_tuple))
+		self._cache_gen = 0
+		self._chat_row_cache = {}  # focus_key -> (cache_gen, row_or_none)
+		self._unfocusable_keys = set()
+		# Latency & cache telemetry for F11 dump
+		self._timings = deque(maxlen=40)
+		self._cache_hits = 0
+		self._cache_misses = 0
+		self._last_lists_scan_ms = 0.0
 		self._update_menu_item = None
 		self._update_dialog_open = False
 		self._install_tools_menu()
+		self._install_settings_panel()
 		if wx is not None:
 			try:
 				core.callLater(UPDATE_STARTUP_DELAY_MS, self._maybe_auto_check_updates)
 			except Exception:
 				pass
+
+	def _install_settings_panel(self):
+		if _SETTINGS_PANEL_CLS is None or settingsDialogs is None:
+			return
+		try:
+			cat_classes = settingsDialogs.NVDASettingsDialog.categoryClasses
+			if _SETTINGS_PANEL_CLS not in cat_classes:
+				cat_classes.append(_SETTINGS_PANEL_CLS)
+		except Exception:
+			pass
+
+	def _remove_settings_panel(self):
+		if _SETTINGS_PANEL_CLS is None or settingsDialogs is None:
+			return
+		try:
+			cat_classes = settingsDialogs.NVDASettingsDialog.categoryClasses
+			if _SETTINGS_PANEL_CLS in cat_classes:
+				cat_classes.remove(_SETTINGS_PANEL_CLS)
+		except Exception:
+			pass
 
 	def _install_tools_menu(self):
 		if gui is None or wx is None:
@@ -1531,9 +1836,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self.start_update_check(manual=True)
 
 	def terminate(self):
+		global _active_plugin
 		self._terminated = True
 		self._open_poll_token += 1
 		self._remove_tools_menu()
+		self._remove_settings_panel()
+		if _active_plugin is self:
+			_active_plugin = None
 		self._reset()
 		self._invalidate_cache()
 		try:
@@ -1583,18 +1892,44 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	# ------------------------------------------------------------ internals
 
+	def _record_timing(self, label, elapsed_ms, cache_hit=None):
+		entry = (time.strftime("%H:%M:%S"), label, round(float(elapsed_ms), 2), cache_hit)
+		self._timings.append(entry)
+
+	def _win_key(self, obj):
+		if obj is None:
+			return None
+		try:
+			hwnd = getattr(obj, "windowHandle", None)
+			if hwnd:
+				return ("hwnd", hwnd, _name(obj))
+		except Exception:
+			pass
+		return ("obj", element_key(obj), _name(obj))
+
 	def _whatsapp_window(self):
 		try:
 			fg = api.getForegroundObject()
 		except Exception:
 			return None
+		if fg is None:
+			return None
 		try:
 			focus = api.getFocusObject()
 		except Exception:
 			focus = None
-		if is_whatsapp_object(fg, focus):
-			return fg
-		return None
+		now = time.monotonic()
+		cached = self._fg_cache
+		if (
+			cached is not None
+			and cached[1] is fg
+			and cached[2] is focus
+			and (now - cached[0]) < self.WIN_CACHE_TTL
+		):
+			return fg if cached[3] else None
+		is_wa = is_whatsapp_object(fg, focus)
+		self._fg_cache = (now, fg, focus, is_wa)
+		return fg if is_wa else None
 
 	def _pass_through(self, gesture):
 		try:
@@ -1631,22 +1966,34 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._stops = []
 		self._index = -1
 		self._container = None
+		self._msg_list_node = None
 
 	def _invalidate_cache(self):
+		self._fg_cache = None
 		self._lists_cache = None
+		self._cache_gen += 1
+		self._chat_row_cache.clear()
 
 	def _lists(self, fg, force=False):
-		fg_key = element_key(fg)
-		now = time.time()
+		cache_key = self._win_key(fg)
+		now = time.monotonic()
 		if (
 			not force
 			and self._lists_cache is not None
-			and self._lists_cache[1] == fg_key
+			and self._lists_cache[1] == cache_key
 			and (now - self._lists_cache[0]) < self.CACHE_TTL
 		):
+			self._cache_hits += 1
 			return self._lists_cache[2]
+		self._cache_misses += 1
+		t0 = time.perf_counter()
 		result = classify_lists(fg)
-		self._lists_cache = (now, fg_key, result)
+		elapsed_ms = (time.perf_counter() - t0) * 1000.0
+		self._last_lists_scan_ms = elapsed_ms
+		self._record_timing("lists_scan", elapsed_ms, cache_hit=False)
+		self._lists_cache = (now, cache_key, result)
+		self._cache_gen += 1
+		self._chat_row_cache.clear()
 		return result
 
 	def _index_of_focus(self):
@@ -1665,27 +2012,34 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		return stops
 
 	def _sync_to_stop(self, stop, focus_control=True):
-		"""Keep NVDA navigator/braille and keyboard focus in sync."""
+		"""Keep NVDA navigator/braille in sync; use keyboard focus only where focusable."""
 		if stop is None:
 			return
 		try:
 			api.setNavigatorObject(stop)
 		except Exception:
 			pass
-		if focus_control:
-			self._internal_focus = True
-			try:
-				stop.setFocus()
-			except Exception:
-				pass
-			finally:
-				self._internal_focus = False
+		if not focus_control:
+			return
+		stop_key = element_key(stop)
+		if stop_key in self._unfocusable_keys or not is_focusable(stop):
+			return
+		self._internal_focus = True
+		try:
+			stop.setFocus()
+		except Exception:
+			if stop_key is not None:
+				self._unfocusable_keys.add(stop_key)
+		finally:
+			self._internal_focus = False
 
-	def _start_from(self, message, at_end=False, prefix="Message"):
+	def _start_from(self, message, at_end=False, prefix="Message", msg_list_node=None):
 		if message is None:
 			speak_now("No message found. Open a chat with Enter first.")
 			return False
 		self._container = message
+		if msg_list_node is not None:
+			self._msg_list_node = msg_list_node
 		self._stops = self._build_stops(message)
 		if at_end and len(self._stops) > 1:
 			self._index = len(self._stops) - 1
@@ -1703,31 +2057,89 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		return bool(self._stops and self._container is not None)
 
 	def _chat_row_from_focus(self, fg, focus=None):
-		if self._walking():
-			return None
 		if focus is None:
 			try:
 				focus = api.getFocusObject()
 			except Exception:
 				return None
-		if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+		if focus is None or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
 			return None
+		# Fast path: reuse cached result for the current focus + list cache generation.
+		fkey = element_key(focus)
+		cached = self._chat_row_cache.get(fkey)
+		if cached is not None and cached[0] == self._cache_gen:
+			return cached[1]
 		msg_info, chat_info = self._lists(fg)
-		return find_chat_row_for(fg, focus, msg_info=msg_info, chat_info=chat_info)
+		row = find_chat_row_for(fg, focus, msg_info=msg_info, chat_info=chat_info)
+		if fkey is not None:
+			if len(self._chat_row_cache) > 64:
+				self._chat_row_cache.clear()
+			self._chat_row_cache[fkey] = (self._cache_gen, row)
+		return row
 
 	def _in_chat_list(self, fg, focus=None):
 		return self._chat_row_from_focus(fg, focus=focus) is not None
 
-	def _focus_unread_or_latest(self, kids):
+	def _focus_in_message_list(self, fg, focus):
+		"""Return True ONLY when focus is verifiably inside the open chat's message list."""
+		if focus is None or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+			return False
+		if self._chat_row_from_focus(fg, focus) is not None:
+			return False
+		msg_info, _chat_info = self._lists(fg)
+		msg_node, msg_kids = msg_info
+		if msg_node is None or not msg_kids:
+			return False
+		return is_ancestor_of(msg_node, focus)
+
+	def _focus_unread_or_latest(self, kids, msg_list_node=None):
 		if not kids:
 			speak_now("No messages found yet.")
 			return False
 		target, is_unread = find_first_unread_message(kids)
 		prefix = "First unread message" if is_unread else "Message"
-		return self._start_from(target, at_end=False, prefix=prefix)
+		return self._start_from(target, at_end=False, prefix=prefix, msg_list_node=msg_list_node)
+
+	def _apply_open_action(self, fg, token=None):
+		"""Apply the user's 'When WhatsApp opens' setting (Do nothing by default)."""
+		if self._terminated:
+			return False
+		if token is not None and token != self._open_poll_token:
+			return False
+		action = get_setting("onOpenAction")
+		if action == "do_nothing":
+			return False
+		cur_fg = self._whatsapp_window() or fg
+		if cur_fg is None:
+			return False
+		if action == "focus_edit":
+			return self._focus_message_field(cur_fg)
+		if action == "open_chat":
+			return self._open_full_chat_window(cur_fg)
+		return False
+
+	def _open_full_chat_window(self, fg):
+		(_msg, kids), _chat = self._lists(fg, force=True)
+		lines = []
+		for m in list(kids)[:400]:
+			t = message_text(m, limit=2000, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
+			if t:
+				lines.append(t)
+		if not lines:
+			speak_now("Could not find chat messages. Press F11 to create a diagnostic dump.")
+			return False
+		try:
+			ui.browseableMessage("\n\n".join(lines), "WhatsApp chat", isHtml=False)
+			return True
+		except Exception:
+			speak_now("Could not open the chat reading window.")
+			return False
 
 	def _poll_opened_chat(self, fg, token, prev_title, prev_last_key, prev_count, attempts_left):
 		if self._terminated or token != self._open_poll_token:
+			return
+		action = get_setting("onOpenAction")
+		if action == "do_nothing":
 			return
 		cur_fg = self._whatsapp_window() or fg
 		if cur_fg is None:
@@ -1742,70 +2154,62 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			or (len(kids) != prev_count)
 		)
 		if changed:
-			self._focus_unread_or_latest(kids)
+			self._apply_open_action(cur_fg, token=token)
 			return
 		if attempts_left > 1:
 			core.callLater(350, self._poll_opened_chat, cur_fg, token, prev_title, prev_last_key, prev_count, attempts_left - 1)
 			return
-		if kids:
-			self._focus_unread_or_latest(kids)
-			return
-		speak_now("Chat opened, but messages could not be read yet. Press Right Arrow or F8 once loaded.")
+		if kids or action == "focus_edit":
+			self._apply_open_action(cur_fg, token=token)
 
-	def _open_chat_and_enter_messages(self, fg, chat_row, gesture=None, trigger_enter=True):
-		"""Open a chat row (never triggering 'Open context menu') and land on first unread/latest message."""
-		if chat_row is None:
-			return self._enter_messages(fg)
+	def _schedule_post_open_action(self, fg):
+		"""If configured, watch non-blockingly for an opened chat and apply onOpenAction."""
+		if get_setting("onOpenAction") == "do_nothing":
+			return False
 		self._open_poll_token += 1
 		token = self._open_poll_token
-		self._last_chat = chat_row
 		prev_title = clean_window_title(_name(fg))
 		(_prev_msg, prev_kids), _chat = self._lists(fg)
 		prev_last_key = element_key(prev_kids[-1]) if prev_kids else None
 		prev_count = len(prev_kids)
-		already_selected = is_selected(chat_row)
 		self._reset()
 		self._invalidate_cache()
+		core.callLater(350, self._poll_opened_chat, fg, token, prev_title, prev_last_key, prev_count, 8)
+		return True
 
-		# When called from Right Arrow on an already-open chat, jump straight to unread/latest.
-		if gesture is None and already_selected and prev_kids:
-			return self._focus_unread_or_latest(prev_kids)
-
-		# Activate/open the chat row without ever sending Right Arrow!
-		if gesture is not None:
-			try:
-				focus = api.getFocusObject()
-			except Exception:
-				focus = None
-			if focus is not None and is_context_menu_trigger(focus):
-				self._internal_focus = True
-				try:
-					chat_row.setFocus()
-				except Exception:
-					pass
-				finally:
-					self._internal_focus = False
-				_send_key("enter")
-			else:
-				self._pass_through(gesture)
-		elif trigger_enter:
-			opened = False
+	def _focus_chat_row_verified(self, target, announce_prefix=""):
+		"""Move focus to a chat row, read focus back, retry once if needed, never lie."""
+		if target is None:
+			speak_now("Chat row not found.")
+			return False
+		actual = None
+		landed = False
+		for _attempt in range(2):
 			self._internal_focus = True
 			try:
-				chat_row.setFocus()
+				target.setFocus()
 			except Exception:
 				pass
 			finally:
 				self._internal_focus = False
 			try:
-				chat_row.doAction()
-				opened = True
+				actual = api.getFocusObject()
 			except Exception:
-				opened = False
-			if not opened:
-				_send_key("enter")
-
-		core.callLater(350, self._poll_opened_chat, fg, token, prev_title, prev_last_key, prev_count, 8)
+				actual = None
+			if actual is not None and same_element(actual, target):
+				landed = True
+				break
+		if not landed:
+			speak_now("Could not focus that chat row.")
+			return False
+		self._last_chat = actual
+		self._reset()
+		self._chat_row_cache.clear()
+		name = self._clean_label(_name(actual))
+		if announce_prefix:
+			speak_now("%s, %s" % (announce_prefix, name or "item"))
+		else:
+			speak_now(name or "Chat item")
 		return True
 
 	def _current_container(self, fg):
@@ -1815,47 +2219,50 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			focus = api.getFocusObject()
 		except Exception:
 			focus = None
-		msg_node, kids = self._lists(fg)[0]
 		if focus is not None:
-			if msg_node is not None and same_element(focus, msg_node) and kids:
-				return kids[-1]
+			# Fast path: walk up from focus without re-scanning the entire UIA tree.
+			if self._msg_list_node is not None and is_ancestor_of(self._msg_list_node, focus):
+				container = find_message_container(focus)
+				if container is not None:
+					return container
+			if self._chat_row_from_focus(fg, focus) is not None:
+				return None
+			msg_node, kids = self._lists(fg)[0]
+			if msg_node is not None:
+				if same_element(focus, msg_node) and kids:
+					return kids[-1]
+				if is_ancestor_of(msg_node, focus):
+					container = find_message_container(focus)
+					if container is not None:
+						return container
 			if role_is(focus, *EDIT_ROLES):
 				return kids[-1] if kids else None
-			container = find_message_container(focus)
-			if container is not None and (msg_node is None or is_ancestor_of(msg_node, container)):
-				return container
-		return kids[-1] if kids else None
+		return None
 
 	def _should_step(self, fg, allow_slider=False):
-		"""True when arrows should step through message parts rather than passing through."""
+		"""True ONLY when focus is verifiably inside the open chat's message list."""
 		try:
 			focus = api.getFocusObject()
 		except Exception:
 			return False
-		if role_is(focus, *EDIT_ROLES):
+		if focus is None or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+			if self._walking():
+				self._reset()
 			return False
 		if not allow_slider and role_is(focus, "SLIDER"):
 			return False
-		if in_popup_or_dialog(focus):
+		# Chat list ALWAYS wins: clear any stale stepping state and pass arrows through.
+		if self._chat_row_from_focus(fg, focus) is not None:
+			if self._walking():
+				self._reset()
 			return False
-		# Fast path: already walking inside the active message.
-		if self._walking():
-			if same_element(self._container, focus):
-				return True
-			for stop in self._stops:
-				if same_element(stop, focus):
-					return True
-			# Focus may still sit on the previous chat item if WebView2 rejected setFocus()
-			# on a non-focusable message container; keep walking until user leaves via F6/Esc/focus event.
+		# Verify focus is actually inside the open chat's message list.
+		if self._focus_in_message_list(fg, focus):
 			return True
-		# If currently focused inside the chat list, let WhatsApp move between chats.
-		msg_info, chat_info = self._lists(fg)
-		if find_chat_row_for(fg, focus, msg_info=msg_info, chat_info=chat_info) is not None:
-			return False
-		msg_node, msg_kids = msg_info
-		if msg_node is None or not msg_kids:
-			return False
-		return is_ancestor_of(msg_node, focus)
+		# Focus left the message area -> clear stepping state immediately.
+		if self._walking():
+			self._reset()
+		return False
 
 	def _step(self, fg, forward=True, cross_message=True):
 		"""Step across parts of the current message, and optionally across messages."""
@@ -1864,10 +2271,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if container is None:
 				return self._start_from(None)
 			self._container = container
+			msg_node = self._lists(fg)[0][0]
+			if msg_node is not None:
+				self._msg_list_node = msg_node
 			self._stops = self._build_stops(container)
 			idx = self._index_of_focus()
 			if idx < 0:
-				return self._start_from(container, at_end=(not forward and not cross_message))
+				return self._start_from(container, at_end=(not forward and not cross_message), msg_list_node=msg_node)
 			self._index = idx
 
 		if forward:
@@ -1906,8 +2316,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _go_to_chat_list(self, fg, announce_prefix="Chat list"):
 		self._open_poll_token += 1
-		_msg, chat = self._lists(fg, force=True)
+		_msg, chat = self._lists(fg)
 		chat_node, chat_kids = chat
+		if chat_node is None or not chat_kids:
+			_msg, chat = self._lists(fg, force=True)
+			chat_node, chat_kids = chat
 		if chat_node is None or not chat_kids:
 			speak_now("Chat list not found.")
 			return False
@@ -1916,6 +2329,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			focus = None
 		if focus is not None and is_ancestor_of(chat_node, focus):
+			self._reset()
 			name = self._clean_label(_name(focus))
 			speak_now("%s, %s" % (announce_prefix, name or "item"))
 			return True
@@ -1930,25 +2344,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					break
 		if target is None:
 			target = chat_kids[0]
-		try:
-			target.setFocus()
-		except Exception:
-			speak_now("Could not move focus to the chat list.")
-			return False
-		self._last_chat = target
-		self._reset()
-		name = self._clean_label(_name(target))
-		speak_now("%s, %s" % (announce_prefix, name or "item"))
-		return True
+		return self._focus_chat_row_verified(target, announce_prefix=announce_prefix)
 
 	def _enter_messages(self, fg, prefer_unread=True):
-		msg_node, kids = self._lists(fg, force=True)[0]
+		msg_node, kids = self._lists(fg)[0]
+		if not kids:
+			msg_node, kids = self._lists(fg, force=True)[0]
 		if not kids:
 			speak_now("Open a chat with Enter first.")
 			return False
 		if prefer_unread:
-			return self._focus_unread_or_latest(kids)
-		return self._start_from(kids[-1], at_end=False, prefix="Message")
+			return self._focus_unread_or_latest(kids, msg_list_node=msg_node)
+		return self._start_from(kids[-1], at_end=False, prefix="Message", msg_list_node=msg_node)
 
 	def _focus_message_field(self, fg):
 		field = find_editable(fg)
@@ -2198,9 +2605,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def event_foreground(self, obj, nextHandler):
 		try:
+			was_wa = self._was_in_whatsapp
+			now_wa = is_whatsapp_object(obj)
+			self._was_in_whatsapp = now_wa
 			self._open_poll_token += 1
 			self._invalidate_cache()
 			self._reset()
+			if now_wa and not was_wa and get_setting("onOpenAction") != "do_nothing":
+				token = self._open_poll_token
+				core.callLater(500, self._apply_open_action, obj, token)
 		except Exception:
 			pass
 		finally:
@@ -2208,15 +2621,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def event_gainFocus(self, obj, nextHandler):
 		try:
-			if not self._internal_focus and self._stops and self._container is not None:
-				keep = same_element(obj, self._container)
-				if not keep:
-					for stop in self._stops:
-						if same_element(stop, obj):
-							keep = True
-							break
-				if not keep:
-					self._reset()
+			if not self._internal_focus:
+				self._chat_row_cache.clear()
+				if self._stops and self._container is not None:
+					keep = same_element(obj, self._container)
+					if not keep:
+						for stop in self._stops:
+							if same_element(stop, obj):
+								keep = True
+								break
+					if not keep and self._msg_list_node is not None:
+						keep = is_ancestor_of(self._msg_list_node, obj)
+					if not keep:
+						self._reset()
 		except Exception:
 			pass
 		finally:
@@ -2225,103 +2642,112 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	# ------------------------------------------------------------ arrow / browser-like scripts
 
 	@script(
-		description="Down arrow: next part of the message, then the next message",
+		description="Down arrow: in chat list pass through to reach every chat; in messages step to next part or message",
 		category=CATEGORY,
 	)
 	def script_arrowDown(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None or not self._should_step(fg, allow_slider=True):
-			return self._pass_through(gesture)
-		self._step(fg, forward=True, cross_message=True)
+		t0 = time.perf_counter()
+		try:
+			fg = self._whatsapp_window()
+			if fg is None or not self._should_step(fg, allow_slider=True):
+				return self._pass_through(gesture)
+			self._step(fg, forward=True, cross_message=True)
+		finally:
+			self._record_timing("arrowDown", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Up arrow: previous part of the message, then the previous message",
+		description="Up arrow: in chat list pass through to reach every chat; in messages step to previous part or message",
 		category=CATEGORY,
 	)
 	def script_arrowUp(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None or not self._should_step(fg, allow_slider=True):
-			return self._pass_through(gesture)
-		self._step(fg, forward=False, cross_message=True)
+		t0 = time.perf_counter()
+		try:
+			fg = self._whatsapp_window()
+			if fg is None or not self._should_step(fg, allow_slider=True):
+				return self._pass_through(gesture)
+			self._step(fg, forward=False, cross_message=True)
+		finally:
+			self._record_timing("arrowUp", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Right arrow: open/enter chat messages (never Open context menu), or next part of the message",
+		description="Right arrow: pass through in chat list (never sends Enter or filter keys); next part inside a message",
 		category=CATEGORY,
 	)
 	def script_arrowRight(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None:
-			return self._pass_through(gesture)
+		t0 = time.perf_counter()
 		try:
-			focus = api.getFocusObject()
-		except Exception:
-			return self._pass_through(gesture)
-		if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
-			return self._pass_through(gesture)
-		chat_row = self._chat_row_from_focus(fg, focus)
-		if chat_row is not None:
-			# NEVER pass Right Arrow through on a chat row (WhatsApp focuses "Open context menu").
-			self._open_chat_and_enter_messages(fg, chat_row, gesture=None, trigger_enter=True)
-			return
-		if self._should_step(fg, allow_slider=False):
-			self._step(fg, forward=True, cross_message=False)
-			return
-		self._pass_through(gesture)
+			fg = self._whatsapp_window()
+			if fg is None:
+				return self._pass_through(gesture)
+			try:
+				focus = api.getFocusObject()
+			except Exception:
+				return self._pass_through(gesture)
+			if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+				return self._pass_through(gesture)
+			if self._chat_row_from_focus(fg, focus) is not None:
+				if self._walking():
+					self._reset()
+				return self._pass_through(gesture)
+			if self._should_step(fg, allow_slider=False):
+				self._step(fg, forward=True, cross_message=False)
+				return
+			self._pass_through(gesture)
+		finally:
+			self._record_timing("arrowRight", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Left arrow: previous part of the message, or back to chat list from part 1",
+		description="Left arrow: pass through in chat list; previous part or back to chat list from part 1 inside a message",
 		category=CATEGORY,
 	)
 	def script_arrowLeft(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None:
-			return self._pass_through(gesture)
+		t0 = time.perf_counter()
 		try:
-			focus = api.getFocusObject()
-		except Exception:
-			return self._pass_through(gesture)
-		if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
-			return self._pass_through(gesture)
-		if self._should_step(fg, allow_slider=False):
-			if not self._step(fg, forward=False, cross_message=False):
-				self._go_to_chat_list(fg)
-			return
-		self._pass_through(gesture)
+			fg = self._whatsapp_window()
+			if fg is None:
+				return self._pass_through(gesture)
+			try:
+				focus = api.getFocusObject()
+			except Exception:
+				return self._pass_through(gesture)
+			if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+				return self._pass_through(gesture)
+			if self._chat_row_from_focus(fg, focus) is not None:
+				if self._walking():
+					self._reset()
+				return self._pass_through(gesture)
+			if self._should_step(fg, allow_slider=False):
+				if not self._step(fg, forward=False, cross_message=False):
+					self._go_to_chat_list(fg)
+				return
+			self._pass_through(gesture)
+		finally:
+			self._record_timing("arrowLeft", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Enter: open chat and jump to first unread/latest message, activate button, or read full message",
+		description="Enter: pass through unchanged so WhatsApp handles Enter normally (use F3 / Alt+Enter to read full message)",
 		category=CATEGORY,
 	)
 	def script_smartEnter(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None:
-			return self._pass_through(gesture)
+		t0 = time.perf_counter()
 		try:
-			focus = api.getFocusObject()
-		except Exception:
+			fg = self._whatsapp_window()
+			if fg is None:
+				return self._pass_through(gesture)
+			if get_setting("onOpenAction") != "do_nothing":
+				try:
+					focus = api.getFocusObject()
+				except Exception:
+					focus = None
+				if focus is not None and not role_is(focus, *EDIT_ROLES) and not in_popup_or_dialog(focus):
+					if self._chat_row_from_focus(fg, focus) is not None:
+						self._schedule_post_open_action(fg)
 			return self._pass_through(gesture)
-		if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
-			return self._pass_through(gesture)
-		chat_row = self._chat_row_from_focus(fg, focus)
-		if chat_row is not None:
-			self._open_chat_and_enter_messages(fg, chat_row, gesture=gesture, trigger_enter=True)
-			return
-		if self._stops and 0 <= self._index < len(self._stops):
-			stop = self._stops[self._index]
-			if self._index == 0 and not role_is(stop, *CONTROL_ROLES):
-				self._read_or_expand_message(fg, stop)
-				return
-			self._activate_obj(stop, gesture=gesture, open_text_fallback=True)
-			return
-		if self._should_step(fg, allow_slider=True):
-			container = self._current_container(fg)
-			if container is not None:
-				self._read_or_expand_message(fg, container)
-				return
-		self._pass_through(gesture)
+		finally:
+			self._record_timing("smartEnter", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Space: activate focused message button or expand Read more and open full message",
+		description="Space: activate focused message control; pass through in chat list, plain text, and edit boxes",
 		category=CATEGORY,
 	)
 	def script_smartSpace(self, gesture):
@@ -2338,15 +2764,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		if self._stops and 0 <= self._index < len(self._stops):
 			stop = self._stops[self._index]
-			if self._index == 0 and not role_is(stop, *CONTROL_ROLES):
-				self._read_or_expand_message(fg, stop)
-				return
-			self._activate_obj(stop, gesture=gesture, open_text_fallback=True)
-			return
-		if self._should_step(fg, allow_slider=False):
-			container = self._current_container(fg)
-			if container is not None:
-				self._read_or_expand_message(fg, container)
+			if role_is(stop, *CONTROL_ROLES):
+				self._activate_obj(stop, gesture=gesture, open_text_fallback=False)
 				return
 		self._pass_through(gesture)
 
@@ -2553,68 +2972,86 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		category=CATEGORY,
 	)
 	def script_smartTab(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None:
-			return self._pass_through(gesture)
+		t0 = time.perf_counter()
 		try:
-			focus = api.getFocusObject()
-		except Exception:
-			return self._pass_through(gesture)
-		if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
-			return self._pass_through(gesture)
-		if self._in_chat_list(fg, focus):
-			self._last_chat = focus
-			if not self._enter_messages(fg):
-				self._pass_through(gesture)
-			return
-		if self._should_step(fg, allow_slider=True):
-			if not self._focus_message_field(fg):
-				self._pass_through(gesture)
-			return
-		self._pass_through(gesture)
+			fg = self._whatsapp_window()
+			if fg is None:
+				return self._pass_through(gesture)
+			try:
+				focus = api.getFocusObject()
+			except Exception:
+				return self._pass_through(gesture)
+			if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+				return self._pass_through(gesture)
+			if self._walking() and not is_focusable(self._container):
+				if not self._focus_message_field(fg):
+					self._pass_through(gesture)
+				return
+			if self._in_chat_list(fg, focus):
+				self._last_chat = focus
+				if not self._enter_messages(fg):
+					self._pass_through(gesture)
+				return
+			if self._should_step(fg, allow_slider=True):
+				if not self._focus_message_field(fg):
+					self._pass_through(gesture)
+				return
+			self._pass_through(gesture)
+		finally:
+			self._record_timing("smartTab", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
 		description="Shift+Tab: move back from message box to messages, or from messages to chat list",
 		category=CATEGORY,
 	)
 	def script_smartShiftTab(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None:
-			return self._pass_through(gesture)
+		t0 = time.perf_counter()
 		try:
-			focus = api.getFocusObject()
-		except Exception:
-			return self._pass_through(gesture)
-		if in_popup_or_dialog(focus):
-			return self._pass_through(gesture)
-		if role_is(focus, "EDITABLETEXT"):
-			if not self._enter_messages(fg):
-				self._pass_through(gesture)
-			return
-		if self._should_step(fg, allow_slider=True):
-			if not self._go_to_chat_list(fg):
-				self._pass_through(gesture)
-			return
-		self._pass_through(gesture)
+			fg = self._whatsapp_window()
+			if fg is None:
+				return self._pass_through(gesture)
+			try:
+				focus = api.getFocusObject()
+			except Exception:
+				return self._pass_through(gesture)
+			if in_popup_or_dialog(focus):
+				return self._pass_through(gesture)
+			if role_is(focus, "EDITABLETEXT"):
+				if not self._enter_messages(fg):
+					self._pass_through(gesture)
+				return
+			if (self._walking() and not is_focusable(self._container)) or self._should_step(fg, allow_slider=True):
+				if not self._go_to_chat_list(fg):
+					self._pass_through(gesture)
+				return
+			self._pass_through(gesture)
+		finally:
+			self._record_timing("smartShiftTab", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
 		description="Escape: close popups normally, or go back to chat list from messages",
 		category=CATEGORY,
 	)
 	def script_smartEscape(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None:
-			return self._pass_through(gesture)
+		t0 = time.perf_counter()
 		try:
-			focus = api.getFocusObject()
-		except Exception:
-			return self._pass_through(gesture)
-		if in_popup_or_dialog(focus) or role_is(focus, *EDIT_ROLES):
-			return self._pass_through(gesture)
-		if self._should_step(fg, allow_slider=True):
-			if self._go_to_chat_list(fg):
-				return
-		self._pass_through(gesture)
+			fg = self._whatsapp_window()
+			if fg is None:
+				return self._pass_through(gesture)
+			try:
+				focus = api.getFocusObject()
+			except Exception:
+				return self._pass_through(gesture)
+			if in_popup_or_dialog(focus):
+				return self._pass_through(gesture)
+			if role_is(focus, *EDIT_ROLES) and not (self._walking() and not is_focusable(self._container)):
+				return self._pass_through(gesture)
+			if (self._walking() and not is_focusable(self._container)) or self._should_step(fg, allow_slider=True):
+				if self._go_to_chat_list(fg):
+					return
+			self._pass_through(gesture)
+		finally:
+			self._record_timing("smartEscape", (time.perf_counter() - t0) * 1000.0)
 
 	# ------------------------------------------------------------ shortcut scripts
 
@@ -2637,7 +3074,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if fg is None:
 			return self._pass_through(gesture)
 		if self._in_chat_list(fg):
-			speak_now("In chat list. Press Enter or Right Arrow to open a chat.")
+			speak_now("In chat list. Press Enter to open a chat.")
 			return
 		self._step(fg, forward=False, cross_message=True)
 
@@ -2749,7 +3186,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._focus_message_field(fg)
 
 	@script(
-		description="Read the whole message in a Browse Mode window (optional: F3 / Ctrl+R / Alt+Enter)",
+		description="Expand Read more and read the whole message in a Browse Mode window (F3 / Alt+Enter)",
 		category=CATEGORY,
 	)
 	def script_readMessage(self, gesture):
@@ -2767,19 +3204,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		(_msg, kids), _chat = self._lists(fg, force=True)
-		lines = []
-		for m in list(kids)[:400]:
-			t = message_text(m, limit=2000, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
-			if t:
-				lines.append(t)
-		if not lines:
-			speak_now("Could not find chat messages. Press F11 to create a diagnostic dump.")
-			return
-		try:
-			ui.browseableMessage("\n\n".join(lines), "WhatsApp chat", isHtml=False)
-		except Exception:
-			speak_now("Could not open the chat reading window.")
+		self._open_full_chat_window(fg)
 
 	@script(
 		description="Toggle NVDA Browse Mode inside WhatsApp (NVDA+Shift+Space / F5 / Alt+B)",
@@ -3081,17 +3506,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					next_idx = (i + 1) % len(unread_items)
 					break
 		target = unread_items[next_idx]
-		self._internal_focus = True
-		try:
-			target.setFocus()
-		except Exception:
-			self._say("Could not focus the unread chat.")
-			return
-		finally:
-			self._internal_focus = False
-		self._last_chat = target
-		self._reset()
-		self._say("Unread chat: %s" % (self._clean_label(_name(target)) or "item"))
+		self._focus_chat_row_verified(target, announce_prefix="Unread chat")
 
 	@script(
 		description="Safely focus the Voice Message / Microphone record button (Alt+M)",
@@ -3144,9 +3559,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _maybe_auto_check_updates(self):
 		if self._terminated:
 			return
-		state_data = load_update_state()
-		if not state_data.get("auto_check", True):
+		if not get_setting("autoCheckUpdates"):
 			return
+		state_data = load_update_state()
 		last_check = float(state_data.get("last_check") or 0.0)
 		if (time.time() - last_check) < UPDATE_CHECK_INTERVAL_SEC:
 			return
@@ -3412,6 +3827,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		lines.append("Time: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
 		lines.append("Browse Mode active: %s" % gesture_is_browse_mode())
 		lines.append("Phone filter active: %s" % self._filter_phones)
+		lines.append("Settings: onOpenAction=%s autoCheckUpdates=%s showAllChats=%s" % (
+			get_setting("onOpenAction"),
+			get_setting("autoCheckUpdates"),
+			get_setting("showAllChats"),
+		))
+		lines.append("List cache: hits=%d misses=%d last_scan_ms=%.2f" % (
+			self._cache_hits,
+			self._cache_misses,
+			self._last_lists_scan_ms,
+		))
 		link_code = find_link_code(fg) if fg is not None else ""
 		lines.append("Phone-link code detected: %s" % bool(link_code))
 		if fg is None:
@@ -3425,6 +3850,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			focus = None
 		lines.append("Focus app module: %s" % _app_name(focus))
 		lines.append("Chat row detected: %s" % (self._chat_row_from_focus(fg, focus) is not None if fg is not None else False))
+		lines.append("")
+		lines.append("== Key & scan timings (ms) ==")
+		if self._timings:
+			for ts, label, elapsed_ms, cache_hit in self._timings:
+				hit_txt = "" if cache_hit is None else (" cache_hit=%s" % cache_hit)
+				lines.append("%s %-16s %6.2f ms%s" % (ts, label, elapsed_ms, hit_txt))
+		else:
+			lines.append("(none recorded yet)")
 		lines.append("")
 		lines.append("== Focus chain ==")
 		cur = focus

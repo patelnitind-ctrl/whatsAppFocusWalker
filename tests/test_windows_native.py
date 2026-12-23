@@ -85,7 +85,7 @@ class TestManifestAndPackage(unittest.TestCase):
 			"doc/en/readme.html",
 		]
 		with tempfile.TemporaryDirectory() as tmp:
-			out = os.path.join(tmp, "whatsAppFocusWalker-0.9.0.nvda-addon")
+			out = os.path.join(tmp, "whatsAppFocusWalker-0.9.1.nvda-addon")
 			with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
 				for rel in files:
 					zf.write(os.path.join(REPO_ROOT, rel), arcname=rel)
@@ -96,6 +96,21 @@ class TestManifestAndPackage(unittest.TestCase):
 				for n in names:
 					self.assertFalse(n.startswith("/"))
 					self.assertNotIn("__pycache__", n)
+
+	def test_config_spec_validates_with_configobj(self):
+		try:
+			from configobj import ConfigObj
+			from configobj.validate import Validator
+		except ImportError:
+			self.skipTest("configobj not installed")
+		mod = load_plugin_module()
+		cfg = ConfigObj(configspec={mod.CONFIG_SECTION: dict(mod.CONF_SPEC)})
+		validator = Validator()
+		self.assertTrue(cfg.validate(validator, copy=True))
+		sec = cfg[mod.CONFIG_SECTION]
+		self.assertEqual(sec["onOpenAction"], "do_nothing")
+		self.assertIs(sec["autoCheckUpdates"], True)
+		self.assertIs(sec["showAllChats"], True)
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows-only native Win32 validation")
