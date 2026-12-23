@@ -47,7 +47,7 @@ jobs:
         shell: python
         run: |
           import os, zipfile
-          out = "whatsAppFocusWalker-0.6.1.nvda-addon"
+          out = "whatsAppFocusWalker-0.7.0.nvda-addon"
           files = ["manifest.ini", "globalPlugins/whatsAppFocusWalker.py", "doc/en/readme.html"]
           with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
               for rel in files:
@@ -60,12 +60,12 @@ jobs:
         if: matrix.arch == 'x64'
         uses: actions/upload-artifact@v4
         with:
-          name: whatsAppFocusWalker-0.6.1
-          path: whatsAppFocusWalker-0.6.1.nvda-addon
+          name: whatsAppFocusWalker-0.7.0
+          path: whatsAppFocusWalker-0.7.0.nvda-addon
 
-      - name: Attach .nvda-addon to v0.6.1-beta release
+      - name: Attach .nvda-addon to v0.7.0-beta release (when release exists)
         if: matrix.arch == 'x64'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v0.6.1-beta whatsAppFocusWalker-0.6.1.nvda-addon --clobber
+          gh release upload v0.7.0-beta whatsAppFocusWalker-0.7.0.nvda-addon --clobber || echo "Release v0.7.0-beta not yet created"

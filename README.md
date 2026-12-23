@@ -1,24 +1,20 @@
-# WhatsApp Focus Walker (NVDA Add-on) — Public Beta
+# WhatsApp Focus Walker (NVDA Add-on) — All-in-One Public Beta
 
-**WhatsApp Focus Walker** makes the Microsoft Store **WhatsApp Desktop (WebView2)** app simple and predictable to use with NVDA — much like navigating a normal website.
+**WhatsApp Focus Walker** is a safe, all-in-one NVDA add-on for the Microsoft Store **WhatsApp Desktop (WebView2)** app. Navigate effortlessly like a standard website using **Arrow keys, Tab, Enter, Space, Escape, and three easy Space combinations** — plus a **phone-number login pairing code reader** and the best safe accessibility features inspired by **WhatsApp Desktop Enhancer** and **WhatsApp Companion**.
 
-You do **not** need to memorize complex shortcut chords. Everything works with **Arrow keys, Tab, Enter, Space, Escape, and three easy Space combinations**. Optional keyboard shortcuts are also included for power users.
-
-> **Status: Public Beta (`v0.6.1-beta`)** — Automated checks pass on real Windows (`x86` Python 3.11 and `x64` Python 3.13). Community testing and feedback on live WhatsApp Desktop setups are warmly welcome!
+> **Status: Public Beta (`v0.7.0-beta`)** — Automated checks pass on real Windows (`x86` Python 3.11 and `x64` Python 3.13). Testing and feedback are welcome in **[GitHub Issues](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)**!
 
 ---
 
 ## Download & Install
 
-1. Go to the **[Releases page](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases)** and download **`whatsAppFocusWalker-0.6.1.nvda-addon`** (no GitHub login required).
-2. Press **Enter** (or double-click) the downloaded file in Windows File Explorer.
+1. Go to **[Releases](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases)** and download **`whatsAppFocusWalker-0.7.0.nvda-addon`** (no GitHub account required).
+2. Press **Enter** (or double-click) the file in Windows File Explorer.
 3. Confirm the NVDA installation prompt and restart NVDA when asked.
 
-**Requirements:**
-- NVDA `2024.1` – `2026.3` (32-bit and 64-bit supported)
-- Microsoft Store **WhatsApp Desktop** (`WhatsApp.exe` / `WhatsApp.Root.exe` / WebView2)
+**Requirements:** NVDA `2024.1`–`2026.3` (32-bit and 64-bit) and Microsoft Store WhatsApp Desktop (`WhatsApp.exe` / `WhatsApp.Root.exe` / WebView2).
 
-> **Zero interference with other apps:** Every key in Chrome, Edge, Firefox, Notepad, File Explorer, and other programs passes through completely untouched — including WhatsApp Web running in a browser tab.
+> **Zero interference with other apps:** Every key in Chrome, Edge, Firefox, Notepad, File Explorer, and other programs passes through completely untouched — including WhatsApp Web in a browser tab.
 
 ---
 
@@ -26,85 +22,80 @@ You do **not** need to memorize complex shortcut chords. Everything works with *
 
 | Key | In Chat List | Inside a Chat (Messages) |
 |---|---|---|
-| **Down / Up Arrow** | Move to next / previous chat | Step through each part of a message (text, timestamp/status, Play/Pause, Download, seek slider with position, menu button, checkbox), then move to the next / previous message |
-| **Right Arrow** | Jump into the open chat's messages | Move to the next part of the current message *(on sliders: seek forward normally)* |
-| **Left Arrow** | Normal | Move to the previous part; on part 1, return to the chat list *(on sliders: seek backward normally)* |
-| **Tab / Shift + Tab** | Chat List → Messages | Messages ↔ Message Input Box *(works normally inside menus, dialogs, settings, and the message box)* |
-| **Enter / Space** | Enter opens the selected chat | Activate focused control (Play, Download, Read more, link, button). On plain message text, automatically expands *Read more* (if present) and opens the full message in a Browse Mode reading window |
+| **Down / Up Arrow** | Next / previous chat | Step through each part of a message (text, timestamp/status, Play/Pause, Download, seek slider with position, menu button, checkbox), then next / previous message |
+| **Right Arrow** | Jump into open chat messages | Move to next part *(on sliders: seek forward normally)* |
+| **Left Arrow** | Normal | Move to previous part; on part 1, return to chat list *(on sliders: seek backward normally)* |
+| **Tab / Shift + Tab** | Chat List → Messages | Messages ↔ Message Input Box *(normal inside menus, dialogs, settings, and edit boxes)* |
+| **Enter / Space** | Enter opens the selected chat | Activate focused control (Play, Download, Read more, link, button). On plain message text, auto-expands *Read more* (if present) and opens the full message in a reading window |
 | **Insert + Space** (`NVDA+Space`) | Open chat context menu / More options | Open message context menu / More options (Reply, Forward, Star, Delete, Download, etc.) |
 | **Ctrl + Space** | Normal | Open the **Reactions** emoji picker for the current message |
 | **Shift + Space** | Normal | **Select / Unselect** the current message (toggles its checkbox directly, or opens the menu and chooses *Select* automatically, skipping *Select all*) |
-| **Escape** | Normal | Close menus, dialogs, or reading windows; inside messages, return to the chat list |
+| **Escape** | Normal | Close menus, dialogs, or reading windows; from messages, return to the chat list |
 
 ### Easy "Space Key Family"
 - **Space** (or Enter): Open / Play / Download / Expand & read full message
 - **Shift + Space**: Select / Unselect message
 - **Ctrl + Space**: Reactions emoji picker
-- **Insert + Space** (`NVDA + Space`): Context Menu / More Options *(also `Shift + Enter` on messages; `Shift + Enter` stays a newline inside the message box)*
+- **Insert + Space** (`NVDA + Space`): Context Menu / More Options *(also `Shift + Enter` on messages; newline inside message box)*
 - **NVDA + Shift + Space**: Toggle NVDA Browse Mode inside WhatsApp
 
 ---
 
-## Optional Shortcuts
-
-All shortcuts below are **completely optional** and work inside WhatsApp Desktop in both Focus Mode and Browse Mode:
+## Login Code Reader & All-in-One Features (Optional)
 
 | Shortcut | Action |
 |---|---|
-| `NVDA + Shift + Space` / `F5` / `Alt + B` | Toggle NVDA **Browse Mode** inside WhatsApp *(since `NVDA + Space` opens the Context Menu inside WhatsApp)* |
-| `F1` | Announce where you are (window, section, chat, or message part) |
-| `F2` / `Alt + D` | Jump to the message input box |
-| `F3` / `Ctrl + R` / `Alt + Enter` | Expand *Read more* (if present) and open the current message in a reading window |
-| `F4` / `Alt + Shift + R` | Open the entire visible chat in a reading window |
-| `F6` / `Alt + 1` | Return to the chat list (focus restored to open/last chat) |
-| `F7` / `F8` (`Alt + 2`) | Previous / next message part or message *(from chat list, jumps to the latest message)* |
-| `F9` | Activate the currently focused part (Play, Download, Open) |
-| `F10` | Download the message's file and copy the **actual file** (`CF_HDROP`) to the clipboard so `Ctrl + V` pastes it into a folder, email, or chat |
-| `Ctrl + C` | Copy the current message text to the clipboard *(only outside the edit box with no text selected)* |
-| `Ctrl + Shift + Enter` | Open Reactions picker *(optional alias for `Ctrl + Space`)* |
+| `F12` | **Phone-number login pairing code reader:** Detects the 8-character code on WhatsApp's *Link with phone number* screen (formatted `ABCD-EFGH` or 8 separate character boxes), reads it clearly character-by-character, and copies it to the clipboard. Also mentioned by `F1` on the login screen. |
+| `Alt + T` | Read the current open chat title *(from WhatsApp Companion)* |
+| `Alt + Shift + P` | Toggle **phone number filtering** (strips cluttered unsaved international numbers while keeping names, previews, times, and statuses) *(from WhatsApp Desktop Enhancer)* |
+| `Alt + Shift + X` | Open the **last spoken add-on text** in a Browse Mode reading window for character/word review *(from WhatsApp Desktop Enhancer)* |
+| `Alt + Shift + C` | Safely focus the **Voice Call** button in the current chat *(press Enter to dial — avoids accidental calls)* |
+| `Alt + Shift + V` | Safely focus the **Video Call** button in the current chat *(press Enter to dial)* |
+| `Alt + Shift + 1` | Jump to **Chats** |
+| `Alt + Shift + 2` | Jump to **Status / Updates** *(from WhatsApp Companion)* |
+| `Alt + Shift + 3` | Jump to **Communities** *(from WhatsApp Companion)* |
+| `Alt + Shift + 4` | Jump to **Channels** *(from WhatsApp Companion)* |
+| `Alt + Shift + 5` | Jump to **Calls** |
+
+---
+
+## More Optional Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `NVDA + Shift + Space` / `F5` / `Alt + B` | Toggle NVDA **Browse Mode** inside WhatsApp |
+| `F1` | Announce where you are (window, section, chat, message part, or visible pairing code) |
+| `F2` / `Alt + D` | Jump to message input box |
+| `F3` / `Ctrl + R` / `Alt + Enter` | Expand *Read more* and open full message in a reading window |
+| `F4` / `Alt + Shift + R` | Open visible chat in a reading window |
+| `F6` / `Alt + 1` | Return to chat list |
+| `F7` / `F8` (`Alt + 2`) | Previous / next message part or message |
+| `F9` | Activate currently focused part (Play, Download, Open) |
+| `F10` | Download message file and copy the **actual file** (`CF_HDROP`) to clipboard (`Ctrl + V` to paste) |
+| `Ctrl + C` | Copy current message text *(outside edit box with no selection)* |
+| `Ctrl + Shift + Enter` | Reactions picker *(optional alias for `Ctrl + Space`)* |
 | `Ctrl + Shift + S` | Select / Unselect message *(optional alias for `Shift + Space`)* |
-| `Ctrl + Shift + H` | Toggle silencing repetitive WhatsApp usage hints (names, previews, times, and statuses are always preserved) |
-| `Ctrl + F1` / `Alt + Shift + H` | Open the built-in Quick Help window |
-| `F11` | Write a diagnostic dump to `Documents\whatsapp-focus-dump.txt` |
+| `Ctrl + Shift + H` | Toggle silencing repetitive WhatsApp usage hints |
+| `Ctrl + F1` / `Alt + Shift + H` | Open built-in Quick Help window |
+| `F11` | Write diagnostic dump to `Documents\whatsapp-focus-dump.txt` *(never writes raw pairing codes)* |
 
-You can customize any gesture in **NVDA Menu > Preferences > Input Gestures > WhatsApp Focus Walker**.
-
----
-
-## Browse Mode vs Focus Mode
-
-- **Focus Mode (default):** Use the simple Arrow, Tab, Enter, Space, and Escape controls above.
-- **Browse Mode:** Press `NVDA + Shift + Space` or `F5` inside WhatsApp if you prefer standard NVDA Browse Mode. While Browse Mode is active, the add-on steps aside so NVDA handles navigation natively.
-- **Other apps:** Outside WhatsApp Desktop, `NVDA + Space` and every other key retain their normal behavior.
+Customize any gesture in **NVDA Menu > Preferences > Input Gestures > WhatsApp Focus Walker**.
 
 ---
 
-## Safety & Troubleshooting
+## What Is Intentionally Excluded (Safety Note)
 
-- **Safe recovery:** If any add-on ever misbehaves, press `Win + R`, run `nvda --disable-addons`, and disable or remove it in NVDA's Add-on Store.
-- **Reporting issues:** Focus the problem message or control in WhatsApp, press **`F11`** to create `Documents\whatsapp-focus-dump.txt`, and attach it to a new issue.
-- **File paste note:** After `F10`, `Ctrl + V` pastes the file only in places that accept files (Explorer folders, email composers, chats).
-- **Non-blocking & defensive:** All COM/UIA calls are wrapped defensively, list lookups are cached, and menu/expand timers use `core.callLater` instead of blocking NVDA's main thread.
+This add-on combines all safe, pure-NVDA features without requiring **Administrator rights**, **Windows WebView2 registry policy edits**, or **JavaScript userscript injection**. Features like WhatsApp Web Plus CSS themes, Privacy Mode blur, or injected auto-reading scripts are intentionally skipped so the add-on stays fast, safe, and unlikely to break WhatsApp or NVDA.
 
 ---
 
-## Beta Testing & Feedback
+## Safety & Beta Feedback
 
-Please test and share your feedback using **[GitHub Issues](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)**!
-
-Helpful checklist when testing:
-1. Chat list navigation (**Down/Up**, **Enter**, **Right Arrow / Tab** into messages)
-2. Message stepping (**Down/Up**, **Left/Right**, **Left** on part 1 back to chat list)
-3. Voice notes (Play/Pause with **Enter/Space**, seeking with **Left/Right** on the slider)
-4. **Insert + Space** (Context Menu on messages and chats), **Ctrl + Space** (Reactions), **Shift + Space** (Select / Unselect)
-5. Long messages (**Enter** auto-expanding *Read more*) and file copy (**F10** → `Ctrl + V`)
-6. Normal behavior of keys in browsers/other apps
+- **Safe recovery:** Press `Win + R`, run `nvda --disable-addons`, and disable or remove the add-on in NVDA's Add-on Store.
+- **Report feedback/bugs:** **[Open a Beta Feedback Issue](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)** with your NVDA version, Windows version, WhatsApp Desktop version, and (if helpful) the `F11` dump (`Documents\whatsapp-focus-dump.txt`, removing any private names/messages first).
 
 ---
 
 ## Verification
 
-Every push runs [Windows NVDA Add-on Validation](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/actions) on `windows-latest` with both **Python 3.11 (`x86`)** and **Python 3.13 (`x64`)**:
-- Bytecode compilation (`py_compile`)
-- 22 NVDA mock logic tests (`tests/test_addon.py`)
-- Real Windows native tests (`tests/test_windows_native.py`): `manifest.ini` parsing via `configobj`, `.nvda-addon` zip integrity, Win32 `DROPFILES` layout (20 bytes + exact offsets), and live `CF_HDROP` clipboard round-trip with Unicode/Hindi filenames.
+Every push runs [Windows NVDA Add-on Validation](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/actions) on `windows-latest` with both **Python 3.11 (`x86`)** and **Python 3.13 (`x64`)**: bytecode check, mock unit tests, `configobj` manifest validation, `.nvda-addon` zip integrity, Win32 `DROPFILES` layout, and live `CF_HDROP` clipboard round-trip with Unicode/Hindi filenames.

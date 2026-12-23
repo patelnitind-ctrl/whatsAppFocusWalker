@@ -336,6 +336,13 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				"kb:f1",
 				"kb:f6",
 				"kb:f11",
+				"kb:f12",
+				"kb:alt+t",
+				"kb:alt+shift+p",
+				"kb:alt+shift+x",
+				"kb:alt+shift+c",
+				"kb:alt+shift+v",
+				"kb:alt+shift+2",
 				"kb:control+c",
 			):
 				self.assertIsNone(self.plugin.getScript(FakeGesture(key)), f"Hijacked {key} in {app} ({title})")
@@ -683,7 +690,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.6.1", text)
+				self.assertIn("WhatsApp Focus Walker 0.7.0", text)
 				self.assertIn("whatsapp.root", text)
 			finally:
 				for k, v in (("TEMP", old_temp), ("HOME", old_home), ("USERPROFILE", old_userprofile)):
@@ -691,6 +698,103 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 						os.environ[k] = v
 					else:
 						os.environ.pop(k, None)
+
+
+	def test_link_code_reader_formatted_and_split_boxes_and_no_false_positive(self):
+		# 1. Formatted ABCD-EFGH code on login screen
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root")
+		fg.add_child(FakeObj(FakeRole.STATICTEXT, "Link with phone number", app="whatsapp.root"))
+		fg.add_child(FakeObj(FakeRole.STATICTEXT, "Enter code on phone:", app="whatsapp.root"))
+		fg.add_child(FakeObj(FakeRole.STATICTEXT, "A7K9-M2P4", app="whatsapp.root"))
+		state["fg"] = fg
+		state["focus"] = fg
+		self.plugin.script_readLinkCode(FakeGesture("kb:f12"))
+		self.assertEqual(state["copied"], "A7K9-M2P4")
+		self.assertIn("A, 7, K, 9, dash, M, 2, P, 4", state["messages"][-1])
+
+		# F1 also mentions visible code
+		self.plugin.script_whereAmI(FakeGesture("kb:f1"))
+		self.assertIn("A, 7, K, 9, dash, M, 2, P, 4", state["messages"][-1])
+
+		# F11 dump MUST record detection boolean WITHOUT leaking the raw code!
+		with tempfile.TemporaryDirectory() as tmp:
+			old = {k: os.environ.get(k) for k in ("TEMP", "HOME", "USERPROFILE")}
+			os.environ["TEMP"] = os.environ["HOME"] = os.environ["USERPROFILE"] = tmp
+			try:
+				self.plugin.script_dump(FakeGesture("kb:f11"))
+				with open(os.path.join(tmp, "whatsapp-focus-dump.txt"), encoding="utf-8") as f:
+					dump_txt = f.read()
+				self.assertIn("Phone-link code detected: True", dump_txt)
+				self.assertNotIn("A7K9-M2P4", dump_txt)
+			finally:
+				for k, v in old.items():
+					if v is not None:
+						os.environ[k] = v
+					else:
+						os.environ.pop(k, None)
+
+		# 2. 8 separate single-character UIA boxes
+		fg2 = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root")
+		fg2.add_child(FakeObj(FakeRole.STATICTEXT, "Enter this code on your phone", app="whatsapp.root"))
+		for ch in "W3X8Q5R2":
+			fg2.add_child(FakeObj(FakeRole.STATICTEXT, ch, app="whatsapp.root"))
+		state["fg"] = fg2
+		state["focus"] = fg2
+		state["copied"] = None
+		self.plugin.script_readLinkCode(FakeGesture("kb:f12"))
+		self.assertEqual(state["copied"], "W3X8-Q5R2")
+
+		# 3. Normal chat window with hyphenated word must NOT false-trigger!
+		fg3 = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root")
+		ml = fg3.add_child(FakeObj(FakeRole.LIST, "Messages", app="whatsapp.root"))
+		ml.add_child(FakeObj(FakeRole.LISTITEM, "Rahul: GOOD-LUCK with your exam tomorrow!", app="whatsapp.root"))
+		state["fg"] = fg3
+		state["focus"] = ml
+		self.assertEqual(mod.find_link_code(fg3), "")
+
+	def test_phone_filter_and_last_spoken_review_and_chat_title(self):
+		raw = "+91 98765 43210: Hello everyone, 10:15 AM, Read"
+		cleaned = mod.strip_phone_numbers(raw)
+		self.assertNotIn("98765", cleaned)
+		self.assertIn("Hello everyone", cleaned)
+		self.assertIn("10:15 AM", cleaned)
+
+		self.assertFalse(self.plugin._filter_phones)
+		self.plugin.script_togglePhoneFilter(FakeGesture("kb:alt+shift+p"))
+		self.assertTrue(self.plugin._filter_phones)
+		self.plugin.script_readChatTitle(FakeGesture("kb:alt+t"))
+		self.assertIn("Chat:", state["messages"][-1])
+
+		# Review last spoken opens Browse Mode window
+		self.plugin.script_reviewLastSpoken(FakeGesture("kb:alt+shift+x"))
+		self.assertEqual(state["browseable"][-1][0], "Last spoken text")
+
+	def test_call_buttons_focus_safely_without_dialing_and_section_jumps(self):
+		voice_btn = self.tree.fg.add_child(FakeObj(FakeRole.BUTTON, "Voice call", app="whatsapp.root", location=(950, 10, 990, 50)))
+		video_btn = self.tree.fg.add_child(FakeObj(FakeRole.BUTTON, "Video call", app="whatsapp.root", location=(1000, 10, 1040, 50)))
+		status_btn = self.tree.fg.add_child(FakeObj(FakeRole.BUTTON, "Updates", app="whatsapp.root", location=(10, 100, 50, 140)))
+		comm_btn = self.tree.fg.add_child(FakeObj(FakeRole.BUTTON, "Communities", app="whatsapp.root", location=(10, 150, 50, 190)))
+		chan_btn = self.tree.fg.add_child(FakeObj(FakeRole.BUTTON, "Channels", app="whatsapp.root", location=(10, 200, 50, 240)))
+		calls_btn = self.tree.fg.add_child(FakeObj(FakeRole.BUTTON, "Calls", app="whatsapp.root", location=(10, 250, 50, 290)))
+
+		# Call shortcuts MUST focus, NEVER auto-dial (action_count stays 0)!
+		self.plugin.script_focusVoiceCall(FakeGesture("kb:alt+shift+c"))
+		self.assertIs(state["focus"], voice_btn)
+		self.assertEqual(voice_btn.action_count, 0)
+
+		self.plugin.script_focusVideoCall(FakeGesture("kb:alt+shift+v"))
+		self.assertIs(state["focus"], video_btn)
+		self.assertEqual(video_btn.action_count, 0)
+
+		# Section jumps click the matching navigation button
+		self.plugin.script_openStatusSection(FakeGesture("kb:alt+shift+2"))
+		self.assertEqual(status_btn.action_count, 1)
+		self.plugin.script_openCommunitiesSection(FakeGesture("kb:alt+shift+3"))
+		self.assertEqual(comm_btn.action_count, 1)
+		self.plugin.script_openChannelsSection(FakeGesture("kb:alt+shift+4"))
+		self.assertEqual(chan_btn.action_count, 1)
+		self.plugin.script_openCallsSection(FakeGesture("kb:alt+shift+5"))
+		self.assertEqual(calls_btn.action_count, 1)
 
 
 if __name__ == "__main__":

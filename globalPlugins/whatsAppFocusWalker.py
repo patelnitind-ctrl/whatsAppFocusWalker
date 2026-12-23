@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WhatsApp Focus Walker 0.6.1 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.7.0 - an NVDA add-on for WhatsApp Desktop.
 
 Simple website-like navigation using just Arrow keys, Tab, Enter, Space, and Escape:
 - Down / Up Arrow: read chat list, or step through message parts (text, Play, Download,
@@ -109,6 +109,39 @@ READ_MORE_WORDS = ("read more", "अधिक पढ़ें", "और पढ�
 MESSAGE_FIELD_WORDS = ("message", "type a message", "संदेश", "मैसेज")
 PLAY_WORDS = ("play", "pause", "voice message", "audio", "चलाएं", "रोकें", "वॉइस")
 
+LINK_SCREEN_WORDS = (
+	"link with phone number",
+	"enter code on phone",
+	"enter this code",
+	"pairing code",
+	"linking code",
+	"open whatsapp on your phone",
+	"linked devices",
+	"link a device",
+	"link device",
+	"फ़ोन नंबर से लिंक",
+	"फोन नंबर से लिंक",
+	"कोड दर्ज",
+	"लिंक किए गए डिवाइस",
+)
+VOICE_CALL_WORDS = ("voice call", "audio call", "वॉइस कॉल", "ऑडियो कॉल")
+VIDEO_CALL_WORDS = ("video call", "वीडियो कॉल")
+SECTION_WORDS = {
+	"chats": ("chats", "चैट"),
+	"status": ("status", "updates", "स्टेटस", "अपडेट"),
+	"communities": ("communities", "समुदाय", "कम्युनिटी"),
+	"channels": ("channels", "चैनल"),
+	"calls": ("calls", "कॉल"),
+}
+NAV_CONTROL_ROLES = ("BUTTON", "TOGGLEBUTTON", "TAB", "RADIOBUTTON", "LINK", "LISTITEM", "MENUITEM")
+
+# Match international / long phone numbers while avoiding short timestamps/years.
+_PHONE_RE = re.compile(
+	r"(?<!\w)(?:\+\d{1,3}[\s.\-()]*)?(?:\(?\d{2,5}\)?[\s.\-]+){2,4}\d{2,5}(?!\w)"
+)
+_LINK_CODE_RE = re.compile(r"\b([A-Za-z0-9]{4})\s*[-–—]\s*([A-Za-z0-9]{4})\b")
+_SINGLE_CHAR_RE = re.compile(r"^[A-Za-z0-9]$")
+
 # Repetitive WhatsApp Desktop usage hints stripped when silence_hints is enabled.
 _USAGE_HINT_PATTERNS = (
 	re.compile(
@@ -135,7 +168,7 @@ _USAGE_HINT_PATTERNS = (
 
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
-HELP_TEXT = """WhatsApp Focus Walker 0.6.1 - Quick Help Guide
+HELP_TEXT = """WhatsApp Focus Walker 0.7.0 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up Arrow:
@@ -163,9 +196,18 @@ HELP_TEXT = """WhatsApp Focus Walker 0.6.1 - Quick Help Guide
 - Escape:
     Close menus, dialogs, or reading windows. Inside messages, return to the chat list.
 
-=== Optional Shortcuts ===
+=== Login & All-in-One Features (optional) ===
+- F12: Read the "Link with phone number" 8-character pairing code clearly character-by-character and copy it to the clipboard.
+- Alt+T: Read the current open chat title.
+- Alt+Shift+P: Toggle phone number filtering (hides cluttered unsaved international phone numbers).
+- Alt+Shift+X: Open the last spoken message in a Browse Mode reading window for character/word review.
+- Alt+Shift+C: Focus the Voice Call button in the current chat (press Enter to call — prevents accidental dialing).
+- Alt+Shift+V: Focus the Video Call button in the current chat (press Enter to call).
+- Alt+Shift+1 / 2 / 3 / 4 / 5: Jump to Chats / Status (Updates) / Communities / Channels / Calls.
+
+=== More Optional Shortcuts ===
 - NVDA+Shift+Space / F5 / Alt+B: Toggle NVDA Browse Mode inside WhatsApp.
-- F1: Announce where you are (window, section, chat or message part).
+- F1: Announce where you are (and mention pairing code if on the login screen).
 - F2 / Alt+D: Jump to the message input box.
 - F3 / Ctrl+R / Alt+Enter: Expand Read more and open the full message in a reading window.
 - F4 / Alt+Shift+R: Open the whole visible chat in a reading window.
@@ -228,6 +270,17 @@ _SHORTCUT_GESTURES = {
 	"kb:f9": "activate",
 	"kb:f10": "copyFile",
 	"kb:f11": "dump",
+	"kb:f12": "readLinkCode",
+	"kb:alt+t": "readChatTitle",
+	"kb:alt+shift+p": "togglePhoneFilter",
+	"kb:alt+shift+x": "reviewLastSpoken",
+	"kb:alt+shift+c": "focusVoiceCall",
+	"kb:alt+shift+v": "focusVideoCall",
+	"kb:alt+shift+1": "openChatsSection",
+	"kb:alt+shift+2": "openStatusSection",
+	"kb:alt+shift+3": "openCommunitiesSection",
+	"kb:alt+shift+4": "openChannelsSection",
+	"kb:alt+shift+5": "openCallsSection",
 	"kb:control+shift+h": "toggleHints",
 	"kb:control+f1": "showHelp",
 	"kb:alt+shift+h": "showHelp",
@@ -416,6 +469,97 @@ def strip_usage_hints(text):
 	out = re.sub(r"\s*,\s*,+", ", ", out)
 	out = out.strip(" ,;.")
 	return out or text.strip()
+
+
+def strip_phone_numbers(text):
+	"""Remove cluttered unsaved international phone numbers while keeping names/messages/times."""
+	if not text:
+		return ""
+	def _repl(match):
+		digits = re.sub(r"\D", "", match.group(0))
+		# Only strip strings that really look like phone numbers (7+ digits).
+		if len(digits) >= 7:
+			return ""
+		return match.group(0)
+	out = _PHONE_RE.sub(_repl, text)
+	out = re.sub(r"\s{2,}", " ", out)
+	out = re.sub(r"\s*[,;]\s*[,;]+", ", ", out)
+	out = out.strip(" ,;")
+	return out or text.strip()
+
+
+def format_link_code_speech(code):
+	"""Format an 8-character pairing code for slow, clear character-by-character speech."""
+	clean = re.sub(r"[^A-Za-z0-9]", "", code or "").upper()
+	if len(clean) == 8:
+		return ", ".join(list(clean[:4])) + ", dash, " + ", ".join(list(clean[4:]))
+	return ", ".join(list(clean)) if clean else ""
+
+
+def _has_link_screen_text(foreground):
+	for node, _depth in iter_descendants(foreground, max_depth=12, cap=900):
+		combined = (_name(node) + " " + _desc(node) + " " + _value(node)).lower()
+		if combined and any(w in combined for w in LINK_SCREEN_WORDS):
+			return True
+	return False
+
+
+def find_link_code(foreground):
+	"""Detect WhatsApp's 8-character 'Link with phone number' pairing code.
+
+	Supports both:
+	- Single text element formatted like 'ABCD-EFGH'
+	- 8 consecutive single-character UIA elements (A, B, C, D, E, F, G, H)
+	"""
+	if foreground is None:
+		return ""
+	on_link_screen = _has_link_screen_text(foreground)
+	single_chars = []
+	strict_match = None
+	for node, _depth in iter_descendants(foreground, max_depth=12, cap=1000):
+		if role_is(node, "EDITABLETEXT"):
+			continue
+		for raw in (_name(node), _value(node), _desc(node)):
+			if not raw:
+				continue
+			stripped = raw.strip()
+			if _SINGLE_CHAR_RE.match(stripped):
+				single_chars.append(stripped.upper())
+				continue
+			if len(stripped) <= 80:
+				m = _LINK_CODE_RE.search(stripped)
+				if m:
+					left, right = m.group(1).upper(), m.group(2).upper()
+					code = f"{left}-{right}"
+					if on_link_screen:
+						return code
+					# Outside confirmed link screen, require both letters & digits to avoid false matches.
+					joined = left + right
+					if any(c.isdigit() for c in joined) and any(c.isalpha() for c in joined):
+						strict_match = code
+	if on_link_screen and len(single_chars) >= 8:
+		run = "".join(single_chars[:8])
+		return f"{run[:4]}-{run[4:]}"
+	if strict_match and not find_lists(foreground):
+		return strict_match
+	return ""
+
+
+def find_control_by_words_roles(foreground, words, roles=NAV_CONTROL_ROLES, max_depth=10, cap=900):
+	"""Find a matching UIA button/tab/link while preferring exact matches."""
+	partial = None
+	for node, _depth in iter_descendants(foreground, max_depth=max_depth, cap=cap):
+		if not role_is(node, *roles):
+			continue
+		label = (_name(node) + " " + _desc(node)).lower().strip()
+		if not label:
+			continue
+		for w in words:
+			if label == w or label.startswith(w + " ") or label.startswith(w + ","):
+				return node
+			if w in label and partial is None:
+				partial = node
+	return partial
 
 
 def iter_descendants(obj, max_depth=4, cap=400):
@@ -618,12 +762,14 @@ def next_message_after(container, forward=True):
 	return None
 
 
-def message_text(message, limit=4000, clean_hints=False):
+def message_text(message, limit=4000, clean_hints=False, clean_phones=False):
 	parts = []
 	seen = set()
 	first = _name(message)
 	if clean_hints and first:
 		first = strip_usage_hints(first)
+	if clean_phones and first:
+		first = strip_phone_numbers(first)
 	if first:
 		parts.append(first)
 		seen.add(first)
@@ -633,6 +779,8 @@ def message_text(message, limit=4000, clean_hints=False):
 		t = _name(node)
 		if clean_hints and t:
 			t = strip_usage_hints(t)
+		if clean_phones and t:
+			t = strip_phone_numbers(t)
 		if not t or t in seen:
 			continue
 		seen.add(t)
@@ -720,13 +868,15 @@ def describe_control_label(obj, controls=None):
 	return "Icon button"
 
 
-def format_object_speech(obj, prefix="", controls=None, clean_hints=True):
+def format_object_speech(obj, prefix="", controls=None, clean_hints=True, clean_phones=False):
 	parts = []
 	if prefix:
 		parts.append(prefix)
 	name = _name(obj) or _desc(obj)
 	if clean_hints and name:
 		name = strip_usage_hints(name)
+	if clean_phones and name:
+		name = strip_phone_numbers(name)
 	if not name and role_is(obj, *CONTROL_ROLES):
 		name = describe_control_label(obj, controls=controls)
 	rt = role_text(obj)
@@ -752,9 +902,16 @@ def speak_now(text):
 		pass
 
 
-def speak_object(obj, prefix="", controls=None, clean_hints=True):
-	text = format_object_speech(obj, prefix=prefix, controls=controls, clean_hints=clean_hints)
+def speak_object(obj, prefix="", controls=None, clean_hints=True, clean_phones=False):
+	text = format_object_speech(
+		obj,
+		prefix=prefix,
+		controls=controls,
+		clean_hints=clean_hints,
+		clean_phones=clean_phones,
+	)
 	speak_now(text)
+	return text
 
 
 def _send_key(key_name):
@@ -971,6 +1128,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._thread = None
 		self._internal_focus = False
 		self._silence_hints = True
+		self._filter_phones = False
+		self._last_spoken = ""
 		self._lists_cache = None  # (timestamp, hwnd_key, (msg_tuple, chat_tuple))
 
 	def terminate(self):
@@ -1042,6 +1201,31 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			pass
 
+	def _say(self, text):
+		if text:
+			self._last_spoken = text
+		speak_now(text)
+
+	def _speak_stop(self, stop, prefix="", controls=None):
+		text = speak_object(
+			stop,
+			prefix=prefix,
+			controls=controls,
+			clean_hints=self._silence_hints,
+			clean_phones=self._filter_phones,
+		)
+		if text:
+			self._last_spoken = text
+
+	def _clean_label(self, text):
+		if not text:
+			return ""
+		if self._silence_hints:
+			text = strip_usage_hints(text)
+		if self._filter_phones:
+			text = strip_phone_numbers(text)
+		return text
+
 	def _reset(self):
 		self._stops = []
 		self._index = -1
@@ -1111,12 +1295,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		label = prefix
 		if self._index > 0:
 			label = "%s, %d of %d" % (prefix, self._index + 1, len(self._stops))
-		speak_object(
-			stop,
-			prefix=label,
-			controls=self._stops[1:],
-			clean_hints=self._silence_hints,
-		)
+		self._speak_stop(stop, prefix=label, controls=self._stops[1:])
 		return True
 
 	def _walking(self):
@@ -1206,12 +1385,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._index += 1
 				stop = self._stops[self._index]
 				self._sync_to_stop(stop)
-				speak_object(
-					stop,
-					prefix="%d of %d" % (self._index + 1, len(self._stops)),
-					controls=self._stops[1:],
-					clean_hints=self._silence_hints,
-				)
+				self._speak_stop(stop, prefix="%d of %d" % (self._index + 1, len(self._stops)), controls=self._stops[1:])
 				return True
 			if not cross_message:
 				speak_now("Last part of this message. Press Down Arrow for the next message.")
@@ -1228,12 +1402,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			stop = self._stops[self._index]
 			self._sync_to_stop(stop)
 			prefix = "Message" if self._index == 0 else "%d of %d" % (self._index + 1, len(self._stops))
-			speak_object(
-				stop,
-				prefix=prefix,
-				controls=self._stops[1:],
-				clean_hints=self._silence_hints,
-			)
+			self._speak_stop(stop, prefix=prefix, controls=self._stops[1:])
 			return True
 
 		if not cross_message:
@@ -1256,9 +1425,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			focus = None
 		if focus is not None and is_ancestor_of(chat_node, focus):
-			name = _name(focus)
-			if self._silence_hints and name:
-				name = strip_usage_hints(name)
+			name = self._clean_label(_name(focus))
 			speak_now("%s, %s" % (announce_prefix, name or "item"))
 			return True
 		target = selected_child(chat_kids)
@@ -1279,9 +1446,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return False
 		self._last_chat = target
 		self._reset()
-		name = _name(target)
-		if self._silence_hints and name:
-			name = strip_usage_hints(name)
+		name = self._clean_label(_name(target))
 		speak_now("%s, %s" % (announce_prefix, name or "item"))
 		return True
 
@@ -1307,7 +1472,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return False
 
 	def _open_message_window(self, fg, container):
-		text = message_text(container, clean_hints=self._silence_hints)
+		text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
 		if not text:
 			speak_now("Message text not found. Press F11 to create a diagnostic dump.")
 			return
@@ -1999,7 +2164,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		container = self._current_container(fg)
 		if container is None:
 			return self._pass_through(gesture)
-		text = message_text(container, clean_hints=self._silence_hints)
+		text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
 		if not text:
 			return self._pass_through(gesture)
 		try:
@@ -2081,7 +2246,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		(_msg, kids), _chat = self._lists(fg, force=True)
 		lines = []
 		for m in list(kids)[:400]:
-			t = message_text(m, limit=2000, clean_hints=self._silence_hints)
+			t = message_text(m, limit=2000, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
 			if t:
 				lines.append(t)
 		if not lines:
@@ -2139,6 +2304,179 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			speak_now("Could not open the Help window.")
 
+	def _focus_call_control(self, fg, words, label):
+		btn = find_control_by_words_roles(fg, words, roles=("BUTTON", "TOGGLEBUTTON", "MENUBUTTON"))
+		if btn is None:
+			self._say("%s button not found. Open a chat first." % label)
+			return
+		self._internal_focus = True
+		try:
+			btn.setFocus()
+		except Exception:
+			pass
+		finally:
+			self._internal_focus = False
+		self._say("%s button focused. Press Enter to start the call." % label)
+
+	def _open_section(self, fg, section_key, label):
+		if section_key == "chats":
+			if self._go_to_chat_list(fg, announce_prefix="Chats"):
+				return
+		words = SECTION_WORDS.get(section_key, ())
+		btn = find_control_by_words_roles(fg, words, roles=NAV_CONTROL_ROLES)
+		if btn is None:
+			self._say("%s section not found." % label)
+			return
+		self._internal_focus = True
+		try:
+			btn.setFocus()
+		except Exception:
+			pass
+		finally:
+			self._internal_focus = False
+		try:
+			btn.doAction()
+			self._invalidate_cache()
+			self._reset()
+			self._say("Opened %s." % label)
+		except Exception:
+			self._say("Focused %s. Press Enter." % label)
+
+	@script(
+		description="Read WhatsApp 'Link with phone number' pairing code character-by-character and copy it (F12)",
+		category=CATEGORY,
+	)
+	def script_readLinkCode(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		code = find_link_code(fg)
+		if not code:
+			self._say("No WhatsApp phone-link code found on this screen. Open Link with phone number first, then press F12.")
+			return
+		spoken_code = format_link_code_speech(code)
+		copied = False
+		try:
+			copied = bool(api.copyToClip(code))
+		except Exception:
+			copied = False
+		suffix = " Copied to clipboard." if copied else ""
+		self._say("Link code: %s.%s" % (spoken_code, suffix))
+
+	@script(
+		description="Read the current open chat title (Alt+T)",
+		category=CATEGORY,
+	)
+	def script_readChatTitle(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		(msg_node, msg_kids), _chat = self._lists(fg)
+		cands = header_candidates(fg, msg_node, msg_kids)
+		if cands:
+			title = self._clean_label(cands[0])
+			self._say("Chat: %s" % title)
+			return
+		wtitle = clean_window_title(_name(fg))
+		if wtitle:
+			self._say("Chat: %s" % self._clean_label(wtitle))
+			return
+		self._say("No open chat title found.")
+
+	@script(
+		description="Toggle filtering unsaved international phone numbers from speech (Alt+Shift+P)",
+		category=CATEGORY,
+	)
+	def script_togglePhoneFilter(self, gesture):
+		self._filter_phones = not self._filter_phones
+		if self._filter_phones:
+			self._say("Phone number filter enabled.")
+		else:
+			self._say("Phone number filter disabled.")
+
+	@script(
+		description="Open the last spoken message in a Browse Mode reading window (Alt+Shift+X)",
+		category=CATEGORY,
+	)
+	def script_reviewLastSpoken(self, gesture):
+		if not self._last_spoken:
+			speak_now("Nothing spoken yet by WhatsApp Focus Walker.")
+			return
+		try:
+			ui.browseableMessage(self._last_spoken, "Last spoken text", isHtml=False)
+		except Exception:
+			speak_now(self._last_spoken)
+
+	@script(
+		description="Focus the Voice Call button in the current chat without dialing (Alt+Shift+C)",
+		category=CATEGORY,
+	)
+	def script_focusVoiceCall(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		self._focus_call_control(fg, VOICE_CALL_WORDS, "Voice call")
+
+	@script(
+		description="Focus the Video Call button in the current chat without dialing (Alt+Shift+V)",
+		category=CATEGORY,
+	)
+	def script_focusVideoCall(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		self._focus_call_control(fg, VIDEO_CALL_WORDS, "Video call")
+
+	@script(
+		description="Jump to Chats (Alt+Shift+1)",
+		category=CATEGORY,
+	)
+	def script_openChatsSection(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		self._open_section(fg, "chats", "Chats")
+
+	@script(
+		description="Jump to Status / Updates (Alt+Shift+2)",
+		category=CATEGORY,
+	)
+	def script_openStatusSection(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		self._open_section(fg, "status", "Status / Updates")
+
+	@script(
+		description="Jump to Communities (Alt+Shift+3)",
+		category=CATEGORY,
+	)
+	def script_openCommunitiesSection(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		self._open_section(fg, "communities", "Communities")
+
+	@script(
+		description="Jump to Channels (Alt+Shift+4)",
+		category=CATEGORY,
+	)
+	def script_openChannelsSection(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		self._open_section(fg, "channels", "Channels")
+
+	@script(
+		description="Jump to Calls (Alt+Shift+5)",
+		category=CATEGORY,
+	)
+	def script_openCallsSection(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		self._open_section(fg, "calls", "Calls")
+
 	@script(
 		description="Say where you are (F1)",
 		category=CATEGORY,
@@ -2177,7 +2515,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				parts.append("message")
 				n = _name(container)
 				parts.append(strip_usage_hints(n) if self._silence_hints else n)
-		speak_now(", ".join(p for p in parts if p) or "WhatsApp")
+		link_code = find_link_code(fg)
+		if link_code:
+			parts.append("Link code visible: %s. Press F12 to repeat and copy" % format_link_code_speech(link_code))
+		self._say(", ".join(p for p in parts if p) or "WhatsApp")
 
 	@script(
 		description="Write a diagnostic dump to Documents (F11)",
@@ -2186,10 +2527,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_dump(self, gesture):
 		fg = self._whatsapp_window()
 		lines = []
-		lines.append("WhatsApp Focus Walker 0.6.1 diagnostic dump")
+		lines.append("WhatsApp Focus Walker 0.7.0 diagnostic dump")
 		lines.append("NVDA: %s" % (getattr(buildVersion, "version", "unknown") if buildVersion else "unknown"))
 		lines.append("Time: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
 		lines.append("Browse Mode active: %s" % gesture_is_browse_mode())
+		lines.append("Phone filter active: %s" % self._filter_phones)
+		link_code = find_link_code(fg) if fg is not None else ""
+		lines.append("Phone-link code detected: %s" % bool(link_code))
 		if fg is None:
 			lines.append("Foreground window is not WhatsApp Desktop.")
 		else:
@@ -2222,7 +2566,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		lines.append("== Message container guess ==")
 		container = find_message_container(focus)
 		lines.append(self._describe(container) if container is not None else "none")
-		path = self._write_dump("\n".join(lines))
+		dump_text = "\n".join(lines)
+		if link_code:
+			dump_text = dump_text.replace(link_code, "[REDACTED-CODE]")
+			dump_text = dump_text.replace(link_code.replace("-", ""), "[REDACTED-CODE]")
+		path = self._write_dump(dump_text)
 		if path:
 			speak_now("Diagnostic dump saved to: %s" % path)
 		else:
