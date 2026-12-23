@@ -40,6 +40,13 @@ class FakeRole(IntEnum):
 	EDITABLETEXT = 25
 	DOCUMENT = 26
 	STATICTEXT = 27
+	TREEVIEW = 28
+	TAB = 29
+	TABCONTROL = 30
+	TOOLBAR = 31
+	HEADER = 32
+	BANNER = 33
+	HEADING = 34
 
 
 class FakeState(IntEnum):
@@ -730,10 +737,10 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.1", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.2", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
-				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True", text)
+				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
 				self.assertIn("List cache:", text)
 				self.assertIn("== Key & scan timings (ms) ==", text)
 				self.assertIn("arrowDown", text)
@@ -1205,6 +1212,299 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			loaded = mod.load_update_state(path=st_path)
 			self.assertEqual(loaded["skipped_version"], "v0.9.2-beta")
 			self.assertTrue(loaded["auto_check"])
+
+	def test_multilingual_structural_list_detection_gujarati_marathi_arabic(self):
+		# 1. Gujarati LTR tree: no English/Hindi names anywhere!
+		gu_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		gu_fg.windowHandle = 1001
+		gu_side = gu_fg.add_child(FakeObj(FakeRole.GROUPING, "સાઇડબાર", app="whatsapp.root", location=(0, 0, 360, 800)))
+		gu_side.add_child(FakeObj(FakeRole.EDITABLETEXT, "શોધો અથવા નવી ચેટ શરૂ કરો", app="whatsapp.root", location=(10, 10, 340, 40)))
+		gu_filter = gu_side.add_child(FakeObj(FakeRole.LIST, "ફિલ્ટર્સ", app="whatsapp.root", location=(10, 50, 340, 85)))
+		for label in ("બધા", "વાંચેલા નથી", "પસંદગીના", "જૂથો"):
+			gu_filter.add_child(FakeObj(FakeRole.TOGGLEBUTTON, label, app="whatsapp.root"))
+		gu_chats = gu_side.add_child(FakeObj(FakeRole.DATAGRID, "ચેટ યાદી", app="whatsapp.root", location=(0, 95, 360, 795)))
+		gu_c1 = gu_chats.add_child(FakeObj(FakeRole.ROW, "રાહુલ", desc="કેમ છો?, 10:15 AM", app="whatsapp.root", location=(0, 100, 350, 160)))
+		gu_chats.add_child(FakeObj(FakeRole.ROW, "પ્રિયા", desc="શુભ સવાર, 09:00 AM", app="whatsapp.root", location=(0, 165, 350, 225)))
+
+		gu_main = gu_fg.add_child(FakeObj(FakeRole.GROUPING, "વાતચીત", app="whatsapp.root", location=(360, 0, 1200, 800)))
+		gu_main.add_child(FakeObj(FakeRole.HEADER, "રાહુલ", app="whatsapp.root", location=(360, 0, 1200, 60)))
+		gu_msgs = gu_main.add_child(FakeObj(FakeRole.LIST, "સંદેશાઓ", app="whatsapp.root", location=(360, 65, 1200, 720)))
+		gu_m1 = gu_msgs.add_child(FakeObj(FakeRole.LISTITEM, "રાહુલ: કેમ છો ભાઈ?, 10:10 AM", app="whatsapp.root", location=(370, 100, 900, 160)))
+		gu_m1.add_child(FakeObj(FakeRole.SLIDER, "શોધો", value="0:05", app="whatsapp.root", location=(380, 120, 600, 150)))
+		gu_msgs.add_child(FakeObj(FakeRole.LISTITEM, "તમે: મજામાં છું!, 10:12 AM", app="whatsapp.root", location=(500, 180, 1100, 240)))
+		gu_main.add_child(FakeObj(FakeRole.EDITABLETEXT, "સંદેશ લખો", app="whatsapp.root", location=(370, 730, 1180, 790)))
+
+		(gu_m_node, _), (gu_c_node, _) = mod.classify_lists(gu_fg, focus=gu_c1)
+		self.assertIs(gu_m_node, gu_msgs)
+		self.assertIs(gu_c_node, gu_chats)
+		self.assertIsNot(gu_c_node, gu_filter)
+		self.assertTrue(mod._is_filter_bar(gu_filter, gu_filter.children, fg_rect=(0, 0, 1200, 800)))
+
+		# 2. Marathi tree (TREEVIEW chats + TABLE messages + TAB filter strip) + stepping + open_chat
+		mr_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		mr_fg.windowHandle = 1002
+		mr_side = mr_fg.add_child(FakeObj(FakeRole.GROUPING, "बाजूची पट्टी", app="whatsapp.root", location=(0, 0, 360, 800)))
+		mr_filter = mr_side.add_child(FakeObj(FakeRole.LIST, "गप्पा गाळणी", app="whatsapp.root", location=(10, 45, 340, 80)))
+		for label in ("सर्व", "न वाचलेले", "आवडते", "गट"):
+			mr_filter.add_child(FakeObj(FakeRole.TAB, label, app="whatsapp.root"))
+		mr_chats = mr_side.add_child(FakeObj(FakeRole.TREEVIEW, "गप्पा", app="whatsapp.root", location=(0, 90, 360, 790)))
+		mr_chats.add_child(FakeObj(FakeRole.TREEVIEWITEM, "अमित", desc="नमस्कार, 11:00 AM", app="whatsapp.root", location=(0, 95, 350, 155)))
+		mr_chats.add_child(FakeObj(FakeRole.TREEVIEWITEM, "स्नेहा", desc="होय नक्की, 10:30 AM", app="whatsapp.root", location=(0, 160, 350, 220)))
+
+		mr_main = mr_fg.add_child(FakeObj(FakeRole.GROUPING, "मुख्य भाग", app="whatsapp.root", location=(360, 0, 1200, 800)))
+		mr_hdr = mr_main.add_child(FakeObj(FakeRole.GROUPING, "अमित", app="whatsapp.root", location=(360, 0, 1200, 60)))
+		mr_hdr.add_child(FakeObj(FakeRole.STATICTEXT, "अमित", app="whatsapp.root", location=(380, 15, 500, 45)))
+		mr_msgs = mr_main.add_child(FakeObj(FakeRole.TABLE, "संदेश यादी", app="whatsapp.root", location=(360, 65, 1200, 720)))
+		mr_m1 = mr_msgs.add_child(FakeObj(FakeRole.ROW, "अमित: भेटूया संध्याकाळी, 10:55 AM", app="whatsapp.root", location=(370, 100, 900, 160)))
+		mr_m2 = mr_msgs.add_child(FakeObj(FakeRole.ROW, "तुम्ही: चालेल, 10:56 AM", app="whatsapp.root", location=(500, 180, 1100, 240)))
+		mr_main.add_child(FakeObj(FakeRole.EDITABLETEXT, "संदेश टाईप करा", app="whatsapp.root", location=(370, 730, 1180, 790)))
+
+		(mr_m_node, _), (mr_c_node, _) = mod.classify_lists(mr_fg, focus=mr_m1)
+		self.assertIs(mr_m_node, mr_msgs)
+		self.assertIs(mr_c_node, mr_chats)
+		self.assertIsNot(mr_c_node, mr_filter)
+
+		# Verify message stepping and "Open the full chat" work on Marathi tree!
+		state["fg"] = mr_fg
+		state["focus"] = mr_m1
+		state["messages"].clear()
+		state["browseable"].clear()
+		self.plugin._invalidate_cache()
+		g_down = FakeGesture("kb:downArrow")
+		self.plugin.script_arrowDown(g_down)
+		self.assertEqual(g_down.sent, 0)
+		self.assertIn("तुम्ही", state["messages"][-1])
+		self.assertTrue(self.plugin._open_full_chat_window(mr_fg))
+		self.assertEqual(len(state["browseable"]), 1)
+		self.assertIn("भेटूया संध्याकाळी", state["browseable"][0][1])
+
+		# 3. Arabic RTL tree: chat list on RIGHT (840..1200), message pane on LEFT (0..840)!
+		ar_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		ar_fg.windowHandle = 1003
+		ar_side = ar_fg.add_child(FakeObj(FakeRole.GROUPING, "الشريط الجانبي", app="whatsapp.root", location=(840, 0, 1200, 800)))
+		ar_side.add_child(FakeObj(FakeRole.EDITABLETEXT, "بحث", app="whatsapp.root", location=(850, 10, 1190, 40)))
+		ar_filter = ar_side.add_child(FakeObj(FakeRole.LIST, "عوامل التصفية", app="whatsapp.root", location=(850, 50, 1190, 85)))
+		for label in ("الكل", "غير مقروءة", "المفضلة", "المجموعات"):
+			item = ar_filter.add_child(FakeObj(FakeRole.LISTITEM, "", app="whatsapp.root"))
+			item.add_child(FakeObj(FakeRole.TOGGLEBUTTON, label, app="whatsapp.root"))
+		ar_chats = ar_side.add_child(FakeObj(FakeRole.LIST, "الدردشات", app="whatsapp.root", location=(840, 95, 1200, 795)))
+		ar_c1 = ar_chats.add_child(FakeObj(FakeRole.LISTITEM, "أحمد", desc="مرحبا كيف حالك، 10:15", app="whatsapp.root", location=(850, 100, 1190, 160)))
+		ar_chats.add_child(FakeObj(FakeRole.LISTITEM, "سارة", desc="صباح الخير، 09:00", app="whatsapp.root", location=(850, 165, 1190, 225)))
+
+		ar_main = ar_fg.add_child(FakeObj(FakeRole.GROUPING, "المحادثة", app="whatsapp.root", location=(0, 0, 840, 800)))
+		ar_main.add_child(FakeObj(FakeRole.HEADER, "أحمد", app="whatsapp.root", location=(0, 0, 840, 60)))
+		ar_msgs = ar_main.add_child(FakeObj(FakeRole.LIST, "الرسائل", app="whatsapp.root", location=(0, 65, 840, 720)))
+		ar_m1 = ar_msgs.add_child(FakeObj(FakeRole.LISTITEM, "أحمد: السلام عليكم، 10:10", app="whatsapp.root", location=(20, 100, 600, 160)))
+		ar_m1.add_child(FakeObj(FakeRole.BUTTON, "Play", app="whatsapp.root", location=(30, 120, 70, 150)))
+		ar_m1.add_child(FakeObj(FakeRole.BUTTON, "Download", app="whatsapp.root", location=(80, 120, 120, 150)))
+		ar_main.add_child(FakeObj(FakeRole.EDITABLETEXT, "اكتب رسالة", app="whatsapp.root", location=(10, 730, 830, 790)))
+
+		(ar_m_node, _), (ar_c_node, _) = mod.classify_lists(ar_fg, focus=ar_c1)
+		self.assertIs(ar_m_node, ar_msgs)
+		self.assertIs(ar_c_node, ar_chats)
+		self.assertIsNot(ar_c_node, ar_filter)
+
+		# RTL fallback chat row without LIST role (on RIGHT side of window)
+		rtl_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		rtl_row = rtl_fg.add_child(FakeObj(FakeRole.ROW, "أحمد، مرحبا", desc="10:15", app="whatsapp.root", location=(860, 100, 1190, 160)))
+		rtl_row.add_child(FakeObj(FakeRole.BUTTON, "Open context menu", app="whatsapp.root", location=(870, 115, 900, 145)))
+		self.assertIs(mod.find_chat_row_for(rtl_fg, rtl_row), rtl_row)
+
+		# 4. Localized name alone (no structural cues) must NOT classify!
+		bare_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root")
+		bare_list = bare_fg.add_child(FakeObj(FakeRole.LIST, "Messages", app="whatsapp.root"))
+		bare_list.add_child(FakeObj(FakeRole.LISTITEM, "Hello", app="whatsapp.root"))
+		(bm, _), (bc, _) = mod.classify_lists(bare_fg)
+		self.assertIsNone(bm)
+		self.assertIsNone(bc)
+
+		# 5. Filter strip vs real list whose items each carry name + description
+		rich_list = FakeObj(FakeRole.LIST, "Groups", app="whatsapp.root", location=(0, 90, 350, 700))
+		rich_list.add_child(FakeObj(FakeRole.LISTITEM, "Unread", desc="Last message 10:00 AM", app="whatsapp.root", location=(0, 95, 350, 155)))
+		rich_list.add_child(FakeObj(FakeRole.LISTITEM, "Groups", desc="Team update 09:45 AM", app="whatsapp.root", location=(0, 160, 350, 220)))
+		self.assertFalse(mod._is_filter_bar(rich_list, rich_list.children, fg_rect=(0, 0, 1200, 800)))
+
+		# 6. Focus ancestry discovers owning list even when deeper than max_depth
+		deep_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		cur = deep_fg
+		for i in range(6):
+			cur = cur.add_child(FakeObj(FakeRole.GROUPING, f"lvl{i}", app="whatsapp.root", location=(360, 0, 1200, 720)))
+		deep_list = cur.add_child(FakeObj(FakeRole.LIST, "", app="whatsapp.root", location=(360, 0, 1200, 720)))
+		deep_item = deep_list.add_child(FakeObj(FakeRole.LISTITEM, "Item 1", desc="detail", app="whatsapp.root"))
+		deep_fg.add_child(FakeObj(FakeRole.EDITABLETEXT, "", app="whatsapp.root", location=(370, 730, 1180, 790)))
+		self.assertIs(mod.owning_list_for(deep_item, fg=deep_fg), deep_list)
+		(dm, _), (_dc, _) = mod.classify_lists(deep_fg, max_depth=3, focus=deep_item)
+		self.assertIs(dm, deep_list)
+
+	def test_per_window_cache_invalidation_triggers(self):
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		fg.windowHandle = 5001
+		chats = fg.add_child(FakeObj(FakeRole.LIST, "", app="whatsapp.root", location=(0, 0, 360, 800)))
+		chats.add_child(FakeObj(FakeRole.LISTITEM, "Alice", desc="Hi", app="whatsapp.root", location=(0, 50, 350, 110)))
+		main = fg.add_child(FakeObj(FakeRole.GROUPING, "", app="whatsapp.root", location=(360, 0, 1200, 800)))
+		hdr = main.add_child(FakeObj(FakeRole.HEADER, "Alice", app="whatsapp.root", location=(360, 0, 1200, 60)))
+		msgs = main.add_child(FakeObj(FakeRole.LIST, "", app="whatsapp.root", location=(360, 65, 1200, 720)))
+		msgs.add_child(FakeObj(FakeRole.LISTITEM, "Alice: Hello", app="whatsapp.root", location=(370, 100, 900, 160)))
+		main.add_child(FakeObj(FakeRole.EDITABLETEXT, "", app="whatsapp.root", location=(370, 730, 1180, 790)))
+
+		state["fg"] = fg
+		state["focus"] = chats.children[0]
+		self.plugin._invalidate_cache()
+		self.plugin._cache_hits = 0
+		self.plugin._cache_misses = 0
+
+		# Initial scan populates cache keyed on (hwnd, gen)
+		self.plugin._lists(fg)
+		self.assertEqual(self.plugin._cache_misses, 1)
+		self.plugin._lists(fg)
+		self.assertEqual(self.plugin._cache_hits, 1)
+
+		# Trigger: open chat header title changes -> invalidates & rescans
+		hdr.name = "Bob"
+		self.plugin._lists(fg)
+		self.assertEqual(self.plugin._cache_misses, 2)
+
+		# Trigger: cached list node disappears (empty children) -> invalidates & rescans
+		orig_kids = list(msgs.children)
+		msgs.children.clear()
+		self.plugin._lists(fg)
+		self.assertEqual(self.plugin._cache_misses, 3)
+		msgs.children.extend(orig_kids)
+		# Re-populate cache now that msgs exists again (previously cached as msg_node=None).
+		self.plugin._lists(fg, force=True)
+		self.assertEqual(self.plugin._cache_misses, 4)
+
+		# Trigger: cached list node no longer belongs to that window -> invalidates & rescans
+		orig_parent = msgs.parent
+		msgs.parent = FakeObj(FakeRole.WINDOW, "Other", app="notepad")
+		self.plugin._lists(fg)
+		self.assertEqual(self.plugin._cache_misses, 5)
+		msgs.parent = orig_parent
+		self.plugin._lists(fg, force=True)
+		self.assertEqual(self.plugin._cache_misses, 6)
+
+		# Trigger: cache lifetime expires -> invalidates & rescans
+		orig_ttl = self.plugin.CACHE_TTL
+		self.plugin.CACHE_TTL = 0.0
+		try:
+			self.plugin._lists(fg)
+			self.assertEqual(self.plugin._cache_misses, 7)
+		finally:
+			self.plugin.CACHE_TTL = orig_ttl
+
+		# Trigger: foreground window changes -> invalidates cache
+		fg2 = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		fg2.windowHandle = 5002
+		gen_before = self.plugin._cache_gen
+		state["fg"] = fg2
+		self.plugin._whatsapp_window()
+		self.assertGreater(self.plugin._cache_gen, gen_before)
+
+		# Trigger: focus leaves WhatsApp -> invalidates cache and resets stepping
+		self.plugin._lists(fg)
+		self.plugin._container = msgs.children[0]
+		self.plugin._stops = [msgs.children[0]]
+		notepad_fg = FakeObj(FakeRole.WINDOW, "Untitled - Notepad", app="notepad")
+		notepad_fg.windowHandle = 9999
+		state["fg"] = notepad_fg
+		self.plugin.event_gainFocus(notepad_fg, lambda: None)
+		self.assertFalse(self.plugin._walking())
+		self.assertEqual(self.plugin._lists_cache, {})
+
+	def test_cache_lifetime_setting_default_clamping_and_immediate_effect(self):
+		conf = sys.modules["config"].conf
+		conf.clear()
+		mod.register_config_spec()
+		self.assertIn("cacheTtlSeconds", conf.spec[mod.CONFIG_SECTION])
+		self.assertEqual(mod.get_setting("cacheTtlSeconds"), 5)
+		self.assertEqual(self.plugin.CACHE_TTL, 5.0)
+
+		# Clamping edge cases (typed strings, out-of-range ints, bool, garbage)
+		self.assertEqual(mod.clamp_cache_ttl(0), 1)
+		self.assertEqual(mod.clamp_cache_ttl(-50), 1)
+		self.assertEqual(mod.clamp_cache_ttl(121), 120)
+		self.assertEqual(mod.clamp_cache_ttl(999), 120)
+		self.assertEqual(mod.clamp_cache_ttl("45"), 45)
+		self.assertEqual(mod.clamp_cache_ttl("0"), 1)
+		self.assertEqual(mod.clamp_cache_ttl("500"), 120)
+		self.assertEqual(mod.clamp_cache_ttl("not-a-number"), 5)
+		self.assertEqual(mod.clamp_cache_ttl(True), 5)
+
+		self.assertTrue(mod.set_setting("cacheTtlSeconds", 999))
+		self.assertIs(type(conf[mod.CONFIG_SECTION]["cacheTtlSeconds"]), int)
+		self.assertEqual(mod.get_setting("cacheTtlSeconds"), 120)
+
+		# Immediate effect via Settings panel onSave with mocked wx controls (no restart!)
+		class _FakeCtrl:
+			def __init__(self, value=None, **kwargs):
+				self._value = value
+				self.kwargs = kwargs
+				self.text = ""
+			def SetSelection(self, idx):
+				self._value = idx
+			def GetSelection(self):
+				return self._value if self._value is not None else 0
+			def SetValue(self, val):
+				self._value = val
+			def GetValue(self):
+				return self._value
+			def GetTextValue(self):
+				return self.text
+			def Bind(self, *args, **kwargs):
+				pass
+
+		class _FakeSizer:
+			def __init__(self):
+				self.items = []
+			def Add(self, item, *args, **kwargs):
+				self.items.append(item)
+
+		fake_wx = types.SimpleNamespace(
+			Choice=lambda *a, **kw: _FakeCtrl(0, **kw),
+			CheckBox=lambda *a, **kw: _FakeCtrl(False, **kw),
+			Button=lambda *a, **kw: _FakeCtrl(None, **kw),
+			SpinCtrl=lambda *a, **kw: _FakeCtrl(kw.get("initial", 5), **kw),
+			StaticText=lambda *a, **kw: _FakeCtrl(kw.get("label", ""), **kw),
+			EVT_BUTTON=1,
+			ALL=0,
+			EXPAND=0,
+		)
+		fake_gui = types.SimpleNamespace(guiHelper=None)
+		fake_sd = types.SimpleNamespace(SettingsPanel=object)
+		orig_wx, orig_gui, orig_sd = mod.wx, mod.gui, mod.settingsDialogs
+		mod.wx, mod.gui, mod.settingsDialogs = fake_wx, fake_gui, fake_sd
+		try:
+			panel_cls = mod._build_settings_panel_class()
+			panel = panel_cls()
+			sizer = _FakeSizer()
+			panel.makeSettings(sizer)
+			self.assertEqual(panel._cacheTtlSpin.kwargs["min"], 1)
+			self.assertEqual(panel._cacheTtlSpin.kwargs["max"], 120)
+			help_text = panel._cacheTtlHelp.kwargs["label"].lower()
+			self.assertIn("window's structure", help_text)
+			self.assertIn("longer", help_text)
+			self.assertIn("stale", help_text)
+
+			# Seed cache, then simulate typing an out-of-range value "250" and saving!
+			self.plugin._lists(self.tree.fg)
+			self.assertTrue(self.plugin._lists_cache)
+			gen_before = self.plugin._cache_gen
+			panel._cacheTtlSpin.text = "250"
+			panel.onSave()
+			self.assertEqual(mod.get_setting("cacheTtlSeconds"), 120)
+			self.assertEqual(panel._cacheTtlSpin.GetValue(), 120)
+			self.assertEqual(self.plugin.CACHE_TTL, 120.0)
+			self.assertEqual(self.plugin._lists_cache, {})
+			self.assertGreater(self.plugin._cache_gen, gen_before)
+
+			# Save a low out-of-range typed value "0" -> clamped to 1 immediately!
+			panel._cacheTtlSpin.text = "0"
+			panel.onSave()
+			self.assertEqual(mod.get_setting("cacheTtlSeconds"), 1)
+			self.assertEqual(self.plugin.CACHE_TTL, 1.0)
+		finally:
+			mod.wx, mod.gui, mod.settingsDialogs = orig_wx, orig_gui, orig_sd
+			self.plugin.apply_cache_ttl(5)
 
 
 if __name__ == "__main__":

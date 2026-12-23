@@ -85,7 +85,7 @@ class TestManifestAndPackage(unittest.TestCase):
 			"doc/en/readme.html",
 		]
 		with tempfile.TemporaryDirectory() as tmp:
-			out = os.path.join(tmp, "whatsAppFocusWalker-0.9.1.nvda-addon")
+			out = os.path.join(tmp, "whatsAppFocusWalker-0.9.2.nvda-addon")
 			with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
 				for rel in files:
 					zf.write(os.path.join(REPO_ROOT, rel), arcname=rel)
@@ -111,6 +111,7 @@ class TestManifestAndPackage(unittest.TestCase):
 		self.assertEqual(sec["onOpenAction"], "do_nothing")
 		self.assertIs(sec["autoCheckUpdates"], True)
 		self.assertIs(sec["showAllChats"], True)
+		self.assertEqual(sec["cacheTtlSeconds"], 5)
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows-only native Win32 validation")

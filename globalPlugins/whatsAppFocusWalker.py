@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WhatsApp Focus Walker 0.9.1 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.2 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -23,6 +23,7 @@ Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and 
   - Automatically check for updates (on by default; daily GitHub release check with
     one-click Download & Install, plus "Check for updates now" button).
   - Show all chats in the chat list (on by default; never filters, hides, or reorders chats).
+  - Cache lifetime (seconds): default 5 (range 1-120), applied immediately on save.
 
 Zero interference in any other app (Chrome, Edge, Notepad, Explorer, etc.).
 """
@@ -79,8 +80,11 @@ except Exception:  # pragma: no cover
 	wx = None
 
 CATEGORY = "WhatsApp Focus Walker"
-ADDON_VERSION = "0.9.1"
+ADDON_VERSION = "0.9.2"
 CONFIG_SECTION = "whatsAppFocusWalker"
+CACHE_TTL_DEFAULT = 5
+CACHE_TTL_MIN = 1
+CACHE_TTL_MAX = 120
 OPEN_ACTION_CHOICES = (
 	("do_nothing", "Do nothing"),
 	("focus_edit", "Focus the message edit box"),
@@ -91,11 +95,13 @@ CONF_SPEC = {
 	"onOpenAction": "option('do_nothing', 'focus_edit', 'open_chat', default='do_nothing')",
 	"autoCheckUpdates": "boolean(default=True)",
 	"showAllChats": "boolean(default=True)",
+	"cacheTtlSeconds": f"integer(min={CACHE_TTL_MIN}, max={CACHE_TTL_MAX}, default={CACHE_TTL_DEFAULT})",
 }
 DEFAULT_SETTINGS = {
 	"onOpenAction": "do_nothing",
 	"autoCheckUpdates": True,
 	"showAllChats": True,
+	"cacheTtlSeconds": CACHE_TTL_DEFAULT,
 }
 
 GITHUB_REPO = "patelnitind-ctrl/whatsAppFocusWalker"
@@ -104,6 +110,21 @@ GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
 UPDATE_CHECK_INTERVAL_SEC = 24 * 60 * 60
 UPDATE_STARTUP_DELAY_MS = 20000
 UPDATE_HTTP_TIMEOUT_SEC = 8
+
+
+def clamp_cache_ttl(value):
+	"""Parse and clamp cache lifetime (seconds) to [CACHE_TTL_MIN, CACHE_TTL_MAX]."""
+	try:
+		if isinstance(value, bool):
+			return CACHE_TTL_DEFAULT
+		num = int(round(float(str(value).strip())))
+	except Exception:
+		return CACHE_TTL_DEFAULT
+	if num < CACHE_TTL_MIN:
+		return CACHE_TTL_MIN
+	if num > CACHE_TTL_MAX:
+		return CACHE_TTL_MAX
+	return num
 
 
 def register_config_spec():
@@ -141,6 +162,8 @@ def get_setting(key):
 		return default
 	if key == "onOpenAction":
 		return val if val in OPEN_ACTION_VALUES else "do_nothing"
+	if key == "cacheTtlSeconds":
+		return clamp_cache_ttl(val)
 	if key in ("autoCheckUpdates", "showAllChats"):
 		if isinstance(val, bool):
 			return val
@@ -161,6 +184,8 @@ def set_setting(key, value):
 	"""Write a setting into config.conf when available."""
 	if key == "onOpenAction" and value not in OPEN_ACTION_VALUES:
 		value = "do_nothing"
+	if key == "cacheTtlSeconds":
+		value = clamp_cache_ttl(value)
 	if key in ("autoCheckUpdates", "showAllChats"):
 		value = bool(value)
 	if config is None:
@@ -317,7 +342,7 @@ _USAGE_HINT_PATTERNS = (
 
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
-HELP_TEXT = """WhatsApp Focus Walker 0.9.1 - Quick Help Guide
+HELP_TEXT = """WhatsApp Focus Walker 0.9.2 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -347,6 +372,7 @@ HELP_TEXT = """WhatsApp Focus Walker 0.9.1 - Quick Help Guide
   - Automatically check for updates: On by default (checks GitHub daily for new releases including betas).
   - Check for updates now button: matches Alt+Shift+U and the NVDA Tools menu entry.
   - Show all chats in the chat list: On by default (never filters, hides, or reorders chats).
+  - Cache lifetime (seconds): Default 5 (range 1 to 120), applied immediately on save with no restart. The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure.
 
 === Login, Reading, Unread & All-in-One Features (optional) ===
 - F3 / Alt+Enter: Expand all Read more sections and open the full message in a Browse Mode reading window.
@@ -784,27 +810,165 @@ def _list_role_label(node):
 	return (_name(node) + " " + _desc(node)).lower().strip()
 
 
-def _is_filter_bar(node, kids):
-	"""Return True for WhatsApp's chat filter strip (All / Unread / Favorites / Groups)."""
+def _norm_rect(obj, fg_rect=None):
+	"""Return (left, top, width, height) supporting both NVDA LTWH and mock LTRB rects."""
+	loc = _location(obj)
+	if not loc or len(loc) < 4:
+		return None
+	try:
+		l, t, a, b = float(loc[0]), float(loc[1]), float(loc[2]), float(loc[3])
+	except Exception:
+		return None
+	if a <= 0 or b <= 0:
+		return None
+	# If third/fourth values are smaller than left/top, coords are definitely LTWH.
+	if a < l or b < t:
+		return (l, t, a, b)
+	if fg_rect is not None:
+		fl, ft, fw, fh = fg_rect
+		fg_r = fl + fw
+		fg_b = ft + fh
+		ltwh_ok = (l + a <= fg_r + 20.0) and (t + b <= fg_b + 20.0)
+		ltrb_ok = (a <= fg_r + 20.0) and (b <= fg_b + 20.0)
+		if ltrb_ok and not ltwh_ok:
+			return (l, t, a - l, b - t)
+	return (l, t, a, b)
+
+
+def _fg_norm_rect(fg):
+	"""Normalize the foreground window rect as (left, top, width, height)."""
+	if fg is None:
+		return None
+	loc = _location(fg)
+	if not loc or len(loc) < 4:
+		return None
+	try:
+		l, t, a, b = float(loc[0]), float(loc[1]), float(loc[2]), float(loc[3])
+	except Exception:
+		return None
+	if a <= 0 or b <= 0:
+		return None
+	return (l, t, a, b)
+
+
+def _rects_overlap_x(r1, r2, min_ratio=0.2):
+	"""True when two rects share horizontal span (independent of LTR/RTL direction)."""
+	if r1 is None or r2 is None:
+		return False
+	l1, _t1, w1, _h1 = r1
+	l2, _t2, w2, _h2 = r2
+	if w1 <= 0 or w2 <= 0:
+		return False
+	overlap = min(l1 + w1, l2 + w2) - max(l1, l2)
+	return overlap >= min(w1, w2) * min_ratio
+
+
+def _rect_above(r_top, r_bot, tolerance=30.0):
+	"""True when r_top sits vertically above r_bot."""
+	if r_top is None or r_bot is None:
+		return False
+	_l1, t1, _w1, h1 = r_top
+	_l2, t2, _w2, h2 = r_bot
+	if (t1 + h1) <= (t2 + tolerance):
+		return True
+	return (t1 + h1 * 0.5) < (t2 + h2 * 0.5)
+
+
+def _item_has_name_and_desc(item):
+	return bool(_name(item) and _desc(item))
+
+
+def _item_is_toggle_or_tab(item):
+	"""True for toggle buttons, tabs, radio buttons, or wrappers around just one."""
+	if item is None:
+		return False
+	if _item_has_name_and_desc(item):
+		return False
+	if role_is(item, "TOGGLEBUTTON", "TAB", "RADIOBUTTON"):
+		return True
+	if role_is(item, "BUTTON") and len(_name(item)) <= 30:
+		return True
+	if role_is(item, *MESSAGE_ROLES):
+		if len(_name(item)) > 30:
+			return False
+		kids = _children(item)
+		if 1 <= len(kids) <= 2 and all(
+			role_is(c, "TOGGLEBUTTON", "TAB", "RADIOBUTTON") for c in kids
+		):
+			return True
+	return False
+
+
+def _is_horizontal_strip(node, kids, fg_rect=None):
+	"""Language- and direction-independent test for a short horizontal strip."""
+	n_rect = _norm_rect(node, fg_rect)
+	if n_rect is not None:
+		_l, _t, w, h = n_rect
+		if h > 0 and h <= 100.0 and w >= h * 2.5:
+			return True
+	# Require items to share the same horizontal row band (y_span <= 15) so
+	# vertically stacked incoming/outgoing chat bubbles are never flagged.
+	xs = []
+	ys = []
+	for k in kids[:8]:
+		loc = _location(k)
+		if loc and len(loc) >= 2:
+			try:
+				xs.append(float(loc[0]))
+				ys.append(float(loc[1]))
+			except Exception:
+				pass
+	if len(xs) >= 2:
+		x_span = max(xs) - min(xs)
+		y_span = max(ys) - min(ys)
+		if y_span <= 15.0 and x_span > 15.0:
+			return True
+	return False
+
+
+def _is_filter_bar(node, kids, fg_rect=None):
+	"""Return True for WhatsApp's chat filter strip (short row of toggle buttons/tabs).
+
+	Checks structure first so rejection works in every language and text direction:
+	- Tab controls / toolbars, or short lists of toggle buttons / tabs without descriptions.
+	- Short horizontal strips whose items lack name+description pairs.
+	- Rich lists whose items carry both name and description are protected from false rejection.
+	"""
+	if role_is(node, "TABCONTROL", "TOOLBAR"):
+		return True
+	if not kids:
+		label = _list_role_label(node)
+		return bool(label and any(w in label for w in FILTER_BAR_WORDS))
+	sample = kids[:10]
+	n_sample = len(sample)
+	half = max(1, (n_sample + 1) // 2)
+	toggle_hits = sum(1 for k in sample if _item_is_toggle_or_tab(k))
+	rich_pair_hits = sum(1 for k in sample if _item_has_name_and_desc(k))
+	# Structural rejection: short row of toggle buttons / tabs without name+description items.
+	if len(kids) <= 10 and toggle_hits >= half and rich_pair_hits < half:
+		return True
+	# Protect real lists whose items each carry both a name and a description.
+	if len(kids) >= 2 and rich_pair_hits >= half and toggle_hits == 0:
+		return False
+	# Structural rejection: short horizontal strip (flat bar or side-by-side items).
+	if len(kids) <= 10 and _is_horizontal_strip(node, kids, fg_rect=fg_rect) and rich_pair_hits < half:
+		return True
+	# Weak label-based fallback for filter bars lacking geometry or toggle roles.
 	label = _list_role_label(node)
 	if label and any(w in label for w in FILTER_BAR_WORDS):
 		return True
-	if not kids:
-		return False
-	# If almost every item is a short filter pill word, it is NOT the chat list.
-	sample = kids[:8]
 	pill_hits = 0
-	for k in sample:
+	for k in sample[:8]:
 		kn = _name(k).lower().strip()
-		if kn in FILTER_PILL_EXACT or any(kn == w for w in ("all", "unread", "favorites", "groups")):
+		if kn in FILTER_PILL_EXACT or kn in ("all", "unread", "favorites", "groups"):
 			pill_hits += 1
-	if len(sample) >= 2 and pill_hits >= max(2, (len(sample) + 1) // 2):
+	if n_sample >= 2 and pill_hits >= max(2, (n_sample + 1) // 2) and rich_pair_hits < half:
 		return True
 	return False
 
 
 def _match_list_kind(node):
-	"""Classify a list node solely by explicit semantic name/description."""
+	"""Weak localized name/description hint ONLY; never used as the sole signal."""
 	label = _list_role_label(node)
 	if not label:
 		return None
@@ -817,11 +981,234 @@ def _match_list_kind(node):
 	return None
 
 
+def _ancestor_chain(obj, max_hops=16):
+	"""Return ordered list of ancestor identity keys from obj up to the window."""
+	chain = []
+	cur = obj
+	for _ in range(max_hops):
+		if cur is None:
+			break
+		chain.append(element_key(cur))
+		if role_is(cur, "DESKTOP", "WINDOW"):
+			break
+		cur = _parent(cur)
+	return chain
+
+
+def _shared_ancestor_depth(chain_a, chain_b):
+	"""Higher score means closer shared parent container (0 if disjoint)."""
+	if not chain_a or not chain_b:
+		return 0
+	set_b = set(chain_b)
+	for dist, key in enumerate(chain_a):
+		if key in set_b:
+			return max(1, 20 - dist)
+	return 0
+
+
+def _strict_ancestor_of(ancestor, obj, max_hops=50):
+	"""Return True if ancestor strictly contains obj (never matches two distinct windows by geometry)."""
+	if ancestor is None or obj is None:
+		return False
+	anc_rid = None
+	try:
+		uia = getattr(ancestor, "UIAElement", None)
+		if uia is not None:
+			rid = uia.GetRuntimeId()
+			if rid:
+				anc_rid = tuple(rid)
+	except Exception:
+		pass
+	anc_hwnd = getattr(ancestor, "windowHandle", None)
+	obj_hwnd = getattr(obj, "windowHandle", None)
+	if anc_hwnd and obj_hwnd and anc_hwnd != obj_hwnd:
+		return False
+	cur = obj
+	for _ in range(max_hops):
+		if cur is None:
+			return False
+		if cur is ancestor:
+			return True
+		if anc_rid is not None:
+			try:
+				uia = getattr(cur, "UIAElement", None)
+				if uia is not None:
+					rid = uia.GetRuntimeId()
+					if rid and tuple(rid) == anc_rid:
+						return True
+			except Exception:
+				pass
+		cur = _parent(cur)
+	return False
+
+
+def owning_list_for(focus, fg=None, max_hops=12):
+	"""Walk up from focus to its owning non-empty, non-filter list container."""
+	if focus is None:
+		return None
+	fg_rect = _fg_norm_rect(fg)
+	cur = focus
+	for _ in range(max_hops):
+		if cur is None or role_is(cur, "DESKTOP", "WINDOW"):
+			break
+		if role_is(cur, *LIST_ROLES):
+			kids = _children(cur)
+			if kids and not _is_filter_bar(cur, kids, fg_rect=fg_rect):
+				if fg is None or _strict_ancestor_of(fg, cur):
+					return cur
+				return None
+		cur = _parent(cur)
+	return None
+
+
+def _is_header_like(node, fg_rect=None):
+	"""Language-independent check for a compact chat-header region."""
+	if node is None or role_is(node, *LIST_ROLES, *EDIT_ROLES, *MESSAGE_ROLES):
+		return False
+	if role_is(node, "HEADER", "BANNER"):
+		return True
+	n_rect = _norm_rect(node, fg_rect)
+	if n_rect is not None:
+		_l, _t, w, h = n_rect
+		if not (20.0 <= h <= 130.0 and w >= 120.0):
+			return False
+		if role_is(node, "TOOLBAR", "GROUPING", "GROUP"):
+			kids = _children(node)
+			if any(role_is(c, "STATICTEXT", "BUTTON", "TOGGLEBUTTON", "MENUBUTTON", "HEADING") for c in kids):
+				return True
+	return False
+
+
+def _find_header_for_msg_list(fg, msg_node, fg_rect=None):
+	"""Return the chat header node directly preceding msg_node under its parent (O(siblings))."""
+	if msg_node is None:
+		return None
+	parent = _parent(msg_node)
+	if parent is None:
+		return None
+	msg_rect = _norm_rect(msg_node, fg_rect)
+	prev_header = None
+	for sib in _children(parent):
+		if same_element(sib, msg_node):
+			break
+		if _is_header_like(sib, fg_rect=fg_rect):
+			sib_rect = _norm_rect(sib, fg_rect)
+			if sib_rect is None or msg_rect is None or (
+				_rects_overlap_x(sib_rect, msg_rect) and _rect_above(sib_rect, msg_rect)
+			):
+				prev_header = sib
+	return prev_header
+
+
+def _chat_header_title(fg, header_node=None):
+	"""Read (window_chat_title, header_node_text) cheaply without re-walking the tree.
+
+	Returns None if the cached header_node became stale/unreadable so callers invalidate.
+	"""
+	win_title = clean_window_title(_name(fg))
+	hdr_text = ""
+	if header_node is not None:
+		try:
+			_ = header_node.role
+			hdr_text = (header_node.name or "").strip()
+		except Exception:
+			return None
+	return (win_title, hdr_text)
+
+
+def _cached_list_valid(fg, node):
+	"""True if a cached list node is still alive, non-empty, and belongs to fg."""
+	if node is None:
+		return True
+	try:
+		if node.role is None:
+			return False
+		# Prefer O(1) firstChild when exposed on real NVDA objects; fall back to children.
+		fc = getattr(node, "firstChild", None)
+		if fc is None and not list(node.children):
+			return False
+	except Exception:
+		return False
+	try:
+		fg_hwnd = getattr(fg, "windowHandle", None)
+		node_hwnd = getattr(node, "windowHandle", None)
+		if fg_hwnd and node_hwnd and fg_hwnd != node_hwnd:
+			return False
+	except Exception:
+		pass
+	return _strict_ancestor_of(fg, node)
+
+
+def _sender_colon_like(text):
+	"""Language-independent 'Sender: message' check (non-digit prefix before colon)."""
+	if ":" not in text:
+		return False
+	head, rest = text.split(":", 1)
+	head = head.strip()
+	if not head or len(head) > 40 or not rest.strip():
+		return False
+	# Exclude pure clock times like "10:15" where head is digits.
+	return not head.isdigit()
+
+
+def _analyze_list_candidate(node, kids, tree_index, depth, fg_rect):
+	"""Compute structural features for one non-filter list container."""
+	sample = kids[:12]
+	rich_ctrl_count = 0
+	single_btn_count = 0
+	desc_count = 0
+	sender_colon_count = 0
+	for k in sample:
+		if _desc(k):
+			desc_count += 1
+		kn = _name(k)
+		if kn and _sender_colon_like(kn):
+			sender_colon_count += 1
+		btns = 0
+		has_media_or_rich = False
+		for sub, _sd in iter_descendants(k, max_depth=3, cap=30):
+			if role_is(sub, "SLIDER", "CHECKBOX", "LINK"):
+				has_media_or_rich = True
+				break
+			if role_is(sub, "BUTTON", "TOGGLEBUTTON", "SPLITBUTTON", "MENUBUTTON"):
+				btns += 1
+				if btns >= 2:
+					has_media_or_rich = True
+					break
+				if not is_context_menu_trigger(sub):
+					lbl = (_name(sub) + " " + _desc(sub)).lower()
+					if any(w in lbl for w in ("play", "pause", "download", "save", "read more", "react")):
+						has_media_or_rich = True
+						break
+		if has_media_or_rich:
+			rich_ctrl_count += 1
+		elif btns == 1:
+			single_btn_count += 1
+	return {
+		"node": node,
+		"kids": kids,
+		"tree_index": tree_index,
+		"depth": depth,
+		"count": len(kids),
+		"rect": _norm_rect(node, fg_rect),
+		"ancestors": _ancestor_chain(node),
+		"rich_ctrl_count": rich_ctrl_count,
+		"single_btn_count": single_btn_count,
+		"desc_count": desc_count,
+		"sender_colon_count": sender_colon_count,
+		"name_hint": _match_list_kind(node),
+		"contains_focus": False,
+		"key": element_key(node),
+		"header_node": None,
+	}
+
+
 def find_lists(foreground, max_depth=14, cap=900, fast_stop=False):
 	"""Find non-empty list containers with bounded UIA traversal."""
 	out = []
 	found_msg = False
 	found_chat = False
+	fg_rect = _fg_norm_rect(foreground)
 	for node, _depth in iter_descendants(foreground, max_depth=max_depth, cap=cap):
 		if not role_is(node, *LIST_ROLES):
 			continue
@@ -833,40 +1220,298 @@ def find_lists(foreground, max_depth=14, cap=900, fast_stop=False):
 			kind = _match_list_kind(node)
 			if kind == "messages":
 				found_msg = True
-			elif kind == "chats" and not _is_filter_bar(node, kids):
+			elif kind == "chats" and not _is_filter_bar(node, kids, fg_rect=fg_rect):
 				found_chat = True
 			if found_msg and found_chat:
 				break
 	return out
 
 
-def classify_lists(foreground, max_depth=14, cap=900):
+def _classify_lists_with_meta(foreground, max_depth=14, cap=900, focus=None):
+	"""Return (((msg_node, msg_kids), (chat_node, chat_kids)), header_node).
+
+	Language- and direction-independent structural classification:
+	1. Collects non-empty List/Table/DataGrid/TreeView containers, edit boxes,
+	   and compact header regions in a single bounded UIA traversal.
+	2. Rejects filter strips structurally (short rows of toggle buttons/tabs or
+	   horizontal strips lacking name+description items).
+	3. Walks up from the focused element (when inside foreground) so focus inside
+	   a list item always locates its owning list even in deep WebView2 trees.
+	4. Scores candidates by relationship to the message edit box and chat header,
+	   item controls/descriptions, pane width proportion (never left vs right so
+	   RTL interfaces like Arabic/Hebrew work identically), item count, and tree order.
+	5. Uses localized names ONLY as a weak tie-breaker when structure is ambiguous,
+	   never as the sole signal.
+	"""
+	empty = ((None, []), (None, []))
+	if foreground is None:
+		return empty, None
+	fg_rect = _fg_norm_rect(foreground)
+	candidates = []
+	seen_keys = set()
+	edit_boxes = []
+	headers = []
+	tree_index = 0
+	for node, depth in iter_descendants(foreground, max_depth=max_depth, cap=cap):
+		tree_index += 1
+		if role_is(node, *LIST_ROLES):
+			kids = _children(node)
+			if not kids or _is_filter_bar(node, kids, fg_rect=fg_rect):
+				continue
+			cand = _analyze_list_candidate(node, kids, tree_index, depth, fg_rect)
+			candidates.append(cand)
+			if cand["key"] is not None:
+				seen_keys.add(cand["key"])
+		elif role_is(node, "EDITABLETEXT"):
+			edit_boxes.append({
+				"node": node,
+				"rect": _norm_rect(node, fg_rect),
+				"tree_index": tree_index,
+				"ancestors": _ancestor_chain(node),
+				"name_hint": name_matches(node, MESSAGE_FIELD_WORDS),
+			})
+		elif _is_header_like(node, fg_rect=fg_rect):
+			headers.append({
+				"node": node,
+				"rect": _norm_rect(node, fg_rect),
+				"tree_index": tree_index,
+				"ancestors": _ancestor_chain(node),
+			})
+
+	# Focus ancestry: if focus sits inside a list item belonging to this window,
+	# ensure its owning list is considered even if deeper than max_depth/cap.
+	if focus is None:
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			focus = None
+	if focus is not None and _strict_ancestor_of(foreground, focus):
+		owned = owning_list_for(focus, fg=foreground)
+		if owned is not None:
+			owned_key = element_key(owned)
+			matched = None
+			for c in candidates:
+				if c["key"] == owned_key or same_element(c["node"], owned):
+					matched = c
+					break
+			if matched is None:
+				kids = _children(owned)
+				if kids and not _is_filter_bar(owned, kids, fg_rect=fg_rect):
+					matched = _analyze_list_candidate(owned, kids, tree_index + 1, 0, fg_rect)
+					candidates.append(matched)
+			if matched is not None:
+				matched["contains_focus"] = True
+
+	if not candidates:
+		return empty, None
+
+	# Separate composer edit box (lower / later in tree) from search box (upper).
+	msg_edit = None
+	search_edit = None
+	fg_h = fg_rect[3] if fg_rect is not None else 0.0
+	if edit_boxes:
+		def _edit_y(e):
+			r = e["rect"]
+			return (r[1] + r[3] * 0.5) if r is not None else -1.0
+
+		sorted_edits = sorted(edit_boxes, key=lambda e: (_edit_y(e), e["tree_index"]))
+		top_edit = sorted_edits[0]
+		bot_edit = sorted_edits[-1]
+		if len(sorted_edits) >= 2:
+			search_edit = top_edit
+			msg_edit = bot_edit
+		else:
+			only = bot_edit
+			only_r = only["rect"]
+			if only_r is not None and fg_h > 0 and (only_r[1] + only_r[3] * 0.5) < fg_h * 0.30:
+				search_edit = only
+			else:
+				msg_edit = only
+
+	# Score each candidate structurally for message-list vs chat-list roles.
+	scores = []
+	for c in candidates:
+		msg_score = 0
+		chat_score = 0
+		paired_with_msg_edit = False
+		has_structural_signal = False
+		r = c["rect"]
+
+		# 1. Relationship to the message edit box (composer).
+		if msg_edit is not None:
+			er = msg_edit["rect"]
+			if r is not None and er is not None:
+				if _rects_overlap_x(r, er) and _rect_above(r, er):
+					msg_score += 5
+					paired_with_msg_edit = True
+					has_structural_signal = True
+				elif not _rects_overlap_x(r, er):
+					chat_score += 3
+					has_structural_signal = True
+			else:
+				# Without bounds, use tree proximity and shared parent container.
+				shared = _shared_ancestor_depth(c["ancestors"], msg_edit["ancestors"])
+				if msg_edit["tree_index"] > c["tree_index"] and (
+					shared >= 18 or (len(candidates) == 1 and msg_edit["name_hint"])
+				):
+					msg_score += 4
+					paired_with_msg_edit = True
+					has_structural_signal = True
+
+		# 2. Relationship to the search box (upper edit field above chat list).
+		if search_edit is not None:
+			sr = search_edit["rect"]
+			if r is not None and sr is not None:
+				if _rects_overlap_x(r, sr) and _rect_above(sr, r):
+					chat_score += 4
+					has_structural_signal = True
+
+		# 3. Relationship to compact chat headers directly above the list.
+		best_hdr = None
+		for h in headers:
+			hr = h["rect"]
+			if r is not None and hr is not None:
+				if _rects_overlap_x(r, hr) and _rect_above(hr, r):
+					msg_score += 3
+					best_hdr = h["node"]
+					has_structural_signal = True
+					break
+			elif _shared_ancestor_depth(c["ancestors"], h["ancestors"]) >= 18 and h["tree_index"] < c["tree_index"]:
+				msg_score += 2
+				best_hdr = h["node"]
+				has_structural_signal = True
+				break
+		if best_hdr is None:
+			best_hdr = _find_header_for_msg_list(foreground, c["node"], fg_rect=fg_rect)
+			if best_hdr is not None:
+				msg_score += 2
+				has_structural_signal = True
+		c["header_node"] = best_hdr
+
+		# 4. Rich interactive message controls vs uniform chat rows.
+		if c["rich_ctrl_count"] >= 1:
+			msg_score += 4
+			has_structural_signal = True
+		elif c["single_btn_count"] >= 1 and len(candidates) >= 2:
+			chat_score += 1
+			has_structural_signal = True
+
+		# 5. Pane width proportion (direction-independent: works identically in LTR and RTL).
+		if r is not None and fg_rect is not None and fg_rect[2] > 0:
+			w_ratio = r[2] / fg_rect[2]
+			h_ratio = r[3] / fg_rect[3] if fg_rect[3] > 0 else 0.0
+			if w_ratio >= 0.50 and h_ratio >= 0.35:
+				msg_score += 2
+				has_structural_signal = True
+			elif w_ratio <= 0.45 and h_ratio >= 0.40:
+				chat_score += 2
+				has_structural_signal = True
+
+		# 6. Descriptive item density and sender-colon pattern.
+		if c["desc_count"] >= 2 and c["rich_ctrl_count"] == 0 and len(candidates) >= 2:
+			chat_score += 1
+			has_structural_signal = True
+		if c["sender_colon_count"] >= 1 and len(candidates) == 1 and has_structural_signal:
+			msg_score += 1
+
+		# 7. Weak tie-breaker from localized names ONLY when structural evidence exists.
+		if has_structural_signal:
+			if c["name_hint"] == "messages" and msg_score > 0:
+				msg_score += 1
+			elif c["name_hint"] == "chats" and chat_score > 0:
+				chat_score += 1
+
+		scores.append({
+			"cand": c,
+			"msg_score": msg_score,
+			"chat_score": chat_score,
+			"paired_with_msg_edit": paired_with_msg_edit,
+			"has_structural_signal": has_structural_signal,
+		})
+
+	# Compare side-by-side non-overlapping pairs: wider pane is messages, narrower is chats;
+	# tree order acts only as a gentle tie-breaker when other structural cues are present.
+	if len(scores) >= 2:
+		# Check if at least two candidates have real bounds or structural cues.
+		any_struct = any(s["has_structural_signal"] for s in scores)
+		if any_struct:
+			ordered = sorted(scores, key=lambda s: s["cand"]["tree_index"])
+			for i, s_early in enumerate(ordered):
+				r1 = s_early["cand"]["rect"]
+				for s_late in ordered[i + 1 :]:
+					r2 = s_late["cand"]["rect"]
+					if r1 is not None and r2 is not None and not _rects_overlap_x(r1, r2):
+						if r1[2] > r2[2] * 1.15:
+							s_early["msg_score"] += 2
+							s_late["chat_score"] += 2
+						elif r2[2] > r1[2] * 1.15:
+							s_late["msg_score"] += 2
+							s_early["chat_score"] += 2
+						else:
+							# Equal-width separate panes: tree order breaks the tie (LTR & RTL safe).
+							s_early["chat_score"] += 1
+							s_late["msg_score"] += 1
+					# Slightly favor multi-item lists when breaking ties.
+					if s_early["cand"]["count"] >= 2 and s_late["cand"]["count"] == 1:
+						s_early["chat_score"] += 1 if not s_early["paired_with_msg_edit"] else 0
+					elif s_late["cand"]["count"] >= 2 and s_early["cand"]["count"] == 1:
+						s_late["chat_score"] += 1 if not s_late["paired_with_msg_edit"] else 0
+
+	# Choose best valid (msg, chat) assignment with msg is not chat.
+	def _valid_msg(s):
+		return s["has_structural_signal"] and s["msg_score"] >= 3
+
+	def _valid_chat(s):
+		return (
+			s["has_structural_signal"]
+			and s["chat_score"] >= 3
+			and not s["paired_with_msg_edit"]
+			and s["cand"]["rich_ctrl_count"] == 0
+		)
+
+	best_msg = None
+	best_chat = None
+	best_total = -1
+
+	if len(scores) >= 2:
+		for sm in scores:
+			if not _valid_msg(sm):
+				continue
+			for sc in scores:
+				if sc is sm or not _valid_chat(sc):
+					continue
+				total = sm["msg_score"] + sc["chat_score"]
+				if total > best_total:
+					best_total = total
+					best_msg = sm["cand"]
+					best_chat = sc["cand"]
+
+	if best_msg is None and best_chat is None:
+		msg_cands = [s for s in scores if _valid_msg(s)]
+		chat_cands = [s for s in scores if _valid_chat(s)]
+		if msg_cands:
+			best_msg = max(msg_cands, key=lambda s: (s["msg_score"], s["cand"]["count"]))["cand"]
+		if chat_cands:
+			avail = [s for s in chat_cands if s["cand"] is not best_msg]
+			if avail:
+				best_chat = max(avail, key=lambda s: (s["chat_score"], s["cand"]["count"]))["cand"]
+
+	msg_pair = (best_msg["node"], best_msg["kids"]) if best_msg is not None else (None, [])
+	chat_pair = (best_chat["node"], best_chat["kids"]) if best_chat is not None else (None, [])
+	hdr_node = best_msg["header_node"] if best_msg is not None else None
+	return (msg_pair, chat_pair), hdr_node
+
+
+def classify_lists(foreground, max_depth=14, cap=900, focus=None):
 	"""Return ((message_list, message_items), (chat_list, chat_items)).
 
-	Strict classification: matches explicit semantic list labels and rejects
-	chat filter strips (All / Unread / Favorites / Groups). Never guesses using
-	avg_name_len or arbitrary first-two-lists fallbacks so a filter bar or wrong
-	container can never be mistaken for the chat list or message list.
+	Uses language- and direction-independent structural detection; see
+	_classify_lists_with_meta for details.
 	"""
-	lists = find_lists(foreground, max_depth=max_depth, cap=cap, fast_stop=True)
-	if not lists:
-		return (None, []), (None, [])
-	msg_match = None
-	chat_match = None
-	for pair in lists:
-		node, kids = pair
-		if _is_filter_bar(node, kids):
-			continue
-		kind = _match_list_kind(node)
-		if kind == "messages" and msg_match is None:
-			msg_match = pair
-		elif kind == "chats" and chat_match is None:
-			chat_match = pair
-		if msg_match is not None and chat_match is not None:
-			break
-	return (msg_match if msg_match is not None else (None, [])), (
-		chat_match if chat_match is not None else (None, [])
+	result, _hdr = _classify_lists_with_meta(
+		foreground, max_depth=max_depth, cap=cap, focus=focus
 	)
+	return result
 
 
 def is_selected(obj):
@@ -935,6 +1580,17 @@ def _in_left_pane(fg, obj):
 	return center_x < (fg_left + width * 0.45)
 
 
+def _in_side_pane(fg, obj):
+	"""True when obj sits in the narrow outer pane on either side (LTR and RTL safe)."""
+	fg_rect = _fg_norm_rect(fg)
+	obj_rect = _norm_rect(obj, fg_rect)
+	if fg_rect is None or obj_rect is None or fg_rect[2] <= 0:
+		return False
+	fl, _ft, fw, _fh = fg_rect
+	center_x = obj_rect[0] + obj_rect[2] * 0.5
+	return center_x < (fl + fw * 0.45) or center_x > (fl + fw * 0.55)
+
+
 def _has_chat_row_context_menu_cue(obj):
 	if obj is None:
 		return False
@@ -969,7 +1625,7 @@ def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
 	if _is_filter_pill_obj(focus):
 		return None
 	if msg_info is None or chat_info is None:
-		msg_info, chat_info = classify_lists(fg)
+		msg_info, chat_info = classify_lists(fg, focus=focus)
 	msg_node, msg_kids = msg_info
 	chat_node, chat_kids = chat_info
 	if msg_node is not None and msg_kids and is_ancestor_of(msg_node, focus):
@@ -978,7 +1634,7 @@ def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
 		row = _direct_child_containing(chat_node, focus)
 		return row if row is not None else focus
 	# Strict fallback for WebView2 layouts where the chat list lacks a standard LIST role:
-	# require a row role in the left pane with an explicit context-menu cue (never a filter pill).
+	# require a row role in either outer side pane (LTR/RTL) with a context-menu cue.
 	cur = focus
 	if is_context_menu_trigger(cur):
 		cur = _parent(cur)
@@ -986,7 +1642,7 @@ def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
 		if cur is None or role_is(cur, "DESKTOP", "WINDOW"):
 			break
 		if role_is(cur, *MESSAGE_ROLES):
-			if _in_left_pane(fg, cur) and not _is_filter_pill_obj(cur) and _has_chat_row_context_menu_cue(cur):
+			if _in_side_pane(fg, cur) and not _is_filter_pill_obj(cur) and _has_chat_row_context_menu_cue(cur):
 				return cur
 			break
 		cur = _parent(cur)
@@ -1671,6 +2327,12 @@ def _build_settings_panel_class():
 		title = CATEGORY
 
 		def makeSettings(self, settingsSizer):
+			ttl_help = (
+				"The cache remembers the window's structure, and that structure changes "
+				"when a chat opens or the window changes, so a longer value makes keys "
+				"faster but leaves the add-on acting on stale structure."
+			)
+			cur_ttl = get_setting("cacheTtlSeconds")
 			gui_helper = getattr(gui, "guiHelper", None)
 			if gui_helper is not None:
 				helper = gui_helper.BoxSizerHelper(self, sizer=settingsSizer)
@@ -1689,6 +2351,14 @@ def _build_settings_panel_class():
 				self._showAllChatsCheck = helper.addItem(
 					wx.CheckBox(self, label="&Show all chats in the chat list")
 				)
+				self._cacheTtlSpin = helper.addLabeledControl(
+					"Cache &lifetime (seconds):",
+					wx.SpinCtrl,
+					min=CACHE_TTL_MIN,
+					max=CACHE_TTL_MAX,
+					initial=cur_ttl,
+				)
+				self._cacheTtlHelp = helper.addItem(wx.StaticText(self, label=ttl_help))
 			else:
 				lbl = wx.StaticText(
 					self,
@@ -1703,11 +2373,22 @@ def _build_settings_panel_class():
 				self._showAllChatsCheck = wx.CheckBox(
 					self, label="&Show all chats in the chat list"
 				)
+				ttl_lbl = wx.StaticText(self, label="Cache &lifetime (seconds):")
+				self._cacheTtlSpin = wx.SpinCtrl(
+					self,
+					min=CACHE_TTL_MIN,
+					max=CACHE_TTL_MAX,
+					initial=cur_ttl,
+				)
+				self._cacheTtlHelp = wx.StaticText(self, label=ttl_help)
 				settingsSizer.Add(lbl, 0, wx.ALL, 4)
 				settingsSizer.Add(self._openActionChoice, 0, wx.EXPAND | wx.ALL, 4)
 				settingsSizer.Add(self._autoUpdateCheck, 0, wx.ALL, 4)
 				settingsSizer.Add(self._checkNowBtn, 0, wx.ALL, 4)
 				settingsSizer.Add(self._showAllChatsCheck, 0, wx.ALL, 4)
+				settingsSizer.Add(ttl_lbl, 0, wx.ALL, 4)
+				settingsSizer.Add(self._cacheTtlSpin, 0, wx.ALL, 4)
+				settingsSizer.Add(self._cacheTtlHelp, 0, wx.ALL, 4)
 
 			cur_action = get_setting("onOpenAction")
 			idx = 0
@@ -1718,6 +2399,7 @@ def _build_settings_panel_class():
 			self._openActionChoice.SetSelection(idx)
 			self._autoUpdateCheck.SetValue(bool(get_setting("autoCheckUpdates")))
 			self._showAllChatsCheck.SetValue(bool(get_setting("showAllChats")))
+			self._cacheTtlSpin.SetValue(cur_ttl)
 			self._checkNowBtn.Bind(wx.EVT_BUTTON, self._onCheckForUpdates)
 
 		def _onCheckForUpdates(self, evt=None):
@@ -1733,6 +2415,21 @@ def _build_settings_panel_class():
 			set_setting("onOpenAction", action)
 			set_setting("autoCheckUpdates", bool(self._autoUpdateCheck.GetValue()))
 			set_setting("showAllChats", bool(self._showAllChatsCheck.GetValue()))
+			# Clamp typed values (including out-of-range strings) into [CACHE_TTL_MIN, CACHE_TTL_MAX].
+			raw_ttl = self._cacheTtlSpin.GetValue()
+			if hasattr(self._cacheTtlSpin, "GetTextValue"):
+				try:
+					text_val = self._cacheTtlSpin.GetTextValue()
+					if isinstance(text_val, str) and text_val.strip():
+						raw_ttl = text_val
+				except Exception:
+					pass
+			ttl = clamp_cache_ttl(raw_ttl)
+			self._cacheTtlSpin.SetValue(ttl)
+			set_setting("cacheTtlSeconds", ttl)
+			plugin = _active_plugin
+			if plugin is not None:
+				plugin.apply_cache_ttl(ttl)
 
 	return WhatsAppFocusWalkerSettingsPanel
 
@@ -1744,7 +2441,7 @@ _SETTINGS_PANEL_CLS = _build_settings_panel_class()
 
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
-	CACHE_TTL = 5.0
+	CACHE_TTL = float(CACHE_TTL_DEFAULT)
 	WIN_CACHE_TTL = 0.5
 
 	def __init__(self):
@@ -1752,6 +2449,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		super().__init__()
 		register_config_spec()
 		_active_plugin = self
+		self.CACHE_TTL = float(get_setting("cacheTtlSeconds"))
 		self._stops = []
 		self._index = -1
 		self._container = None
@@ -1766,9 +2464,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._filter_phones = False
 		self._last_spoken = ""
 		self._was_in_whatsapp = False
-		# High-speed caches (invalidated cleanly on foreground/focus/chat change)
+		# Per-window list cache keyed by (window_handle_key, self._cache_gen).
+		# Value: (timestamp, header_title, header_node, ((msg_node, msg_kids), (chat_node, chat_kids))).
+		# Invalidated when:
+		#   1. Foreground window changes.
+		#   2. Focus leaves WhatsApp.
+		#   3. Open chat's header title changes.
+		#   4. A cached list node disappears or no longer belongs to that window.
+		#   5. The configured cache lifetime (self.CACHE_TTL) expires.
 		self._fg_cache = None  # (timestamp, fg_obj, focus_obj, is_wa)
-		self._lists_cache = None  # (timestamp, cache_key, (msg_tuple, chat_tuple))
+		self._last_fg_hwnd_key = None
+		self._lists_cache = {}
 		self._cache_gen = 0
 		self._chat_row_cache = {}  # focus_key -> (cache_gen, row_or_none)
 		self._unfocusable_keys = set()
@@ -1897,15 +2603,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._timings.append(entry)
 
 	def _win_key(self, obj):
+		"""Stable window handle key independent of mutable window title text."""
 		if obj is None:
 			return None
 		try:
 			hwnd = getattr(obj, "windowHandle", None)
 			if hwnd:
-				return ("hwnd", hwnd, _name(obj))
+				return ("hwnd", hwnd)
 		except Exception:
 			pass
-		return ("obj", element_key(obj), _name(obj))
+		try:
+			rid = getattr(obj, "UIAElement", None)
+			if rid is not None:
+				runtime_id = rid.GetRuntimeId()
+				if runtime_id:
+					return ("rid", tuple(runtime_id))
+		except Exception:
+			pass
+		return ("id", id(obj))
 
 	def _whatsapp_window(self):
 		try:
@@ -1918,6 +2633,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			focus = api.getFocusObject()
 		except Exception:
 			focus = None
+		win_key = self._win_key(fg)
+		# Trigger 1: foreground window changed -> invalidate cached UIA structure.
+		if win_key != self._last_fg_hwnd_key:
+			self._invalidate_cache()
+			self._last_fg_hwnd_key = win_key
 		now = time.monotonic()
 		cached = self._fg_cache
 		if (
@@ -1929,7 +2649,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return fg if cached[3] else None
 		is_wa = is_whatsapp_object(fg, focus)
 		self._fg_cache = (now, fg, focus, is_wa)
-		return fg if is_wa else None
+		if is_wa:
+			self._was_in_whatsapp = True
+			return fg
+		# Trigger 2: focus left WhatsApp -> clear list cache and stepping state.
+		if self._was_in_whatsapp or self._lists_cache:
+			self._invalidate_cache()
+			self._reset()
+			self._was_in_whatsapp = False
+		return None
 
 	def _pass_through(self, gesture):
 		try:
@@ -1969,30 +2697,61 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._msg_list_node = None
 
 	def _invalidate_cache(self):
+		"""Clear per-window list and focus caches and advance the generation counter."""
 		self._fg_cache = None
-		self._lists_cache = None
+		self._lists_cache.clear()
 		self._cache_gen += 1
 		self._chat_row_cache.clear()
 
+	def apply_cache_ttl(self, seconds=None):
+		"""Update the live cache lifetime immediately (no restart) and clear the list cache."""
+		if seconds is None:
+			seconds = get_setting("cacheTtlSeconds")
+		ttl = clamp_cache_ttl(seconds)
+		self.CACHE_TTL = float(ttl)
+		self._invalidate_cache()
+		return ttl
+
 	def _lists(self, fg, force=False):
-		cache_key = self._win_key(fg)
+		"""Return ((msg_node, msg_kids), (chat_node, chat_kids)) from per-window cache.
+
+		Cache key is (window_handle_key, self._cache_gen). Before reusing an entry,
+		checks TTL expiry, open-chat header title changes, and whether cached list
+		nodes still exist and still belong to fg.
+		"""
+		win_key = self._win_key(fg)
+		cache_key = (win_key, self._cache_gen)
 		now = time.monotonic()
-		if (
-			not force
-			and self._lists_cache is not None
-			and self._lists_cache[1] == cache_key
-			and (now - self._lists_cache[0]) < self.CACHE_TTL
-		):
-			self._cache_hits += 1
-			return self._lists_cache[2]
+		entry = None if force else self._lists_cache.get(cache_key)
+		if entry is not None:
+			ts, cached_header, header_node, result = entry
+			(msg_node, _msg_kids), (chat_node, _chat_kids) = result
+			expired = (now - ts) >= self.CACHE_TTL
+			# Trigger 3: open chat's header title changed.
+			cur_header = None if expired else _chat_header_title(fg, header_node)
+			header_changed = (not expired) and (cur_header is None or cur_header != cached_header)
+			# Trigger 4: cached list node disappeared or moved to another window.
+			nodes_ok = (
+				(not expired)
+				and (not header_changed)
+				and _cached_list_valid(fg, msg_node)
+				and _cached_list_valid(fg, chat_node)
+			)
+			# Trigger 5: cache lifetime (self.CACHE_TTL) expired.
+			if not expired and not header_changed and nodes_ok:
+				self._cache_hits += 1
+				return result
+			self._invalidate_cache()
+			cache_key = (win_key, self._cache_gen)
 		self._cache_misses += 1
 		t0 = time.perf_counter()
-		result = classify_lists(fg)
+		result, header_node = _classify_lists_with_meta(fg)
 		elapsed_ms = (time.perf_counter() - t0) * 1000.0
 		self._last_lists_scan_ms = elapsed_ms
 		self._record_timing("lists_scan", elapsed_ms, cache_hit=False)
-		self._lists_cache = (now, cache_key, result)
-		self._cache_gen += 1
+		cur_header = _chat_header_title(fg, header_node)
+		# Keep _cache_gen steady after storing so subsequent lookups hit this entry.
+		self._lists_cache[cache_key] = (now, cur_header, header_node, result)
 		self._chat_row_cache.clear()
 		return result
 
@@ -2608,6 +3367,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			was_wa = self._was_in_whatsapp
 			now_wa = is_whatsapp_object(obj)
 			self._was_in_whatsapp = now_wa
+			self._last_fg_hwnd_key = self._win_key(obj)
 			self._open_poll_token += 1
 			self._invalidate_cache()
 			self._reset()
@@ -2622,6 +3382,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def event_gainFocus(self, obj, nextHandler):
 		try:
 			if not self._internal_focus:
+				try:
+					fg = api.getForegroundObject()
+				except Exception:
+					fg = None
+				if (self._was_in_whatsapp or self._lists_cache) and (
+					fg is None or not is_whatsapp_object(fg, obj)
+				):
+					self._invalidate_cache()
+					self._reset()
+					self._was_in_whatsapp = False
+					return
 				self._chat_row_cache.clear()
 				if self._stops and self._container is not None:
 					keep = same_element(obj, self._container)
@@ -3827,10 +4598,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		lines.append("Time: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
 		lines.append("Browse Mode active: %s" % gesture_is_browse_mode())
 		lines.append("Phone filter active: %s" % self._filter_phones)
-		lines.append("Settings: onOpenAction=%s autoCheckUpdates=%s showAllChats=%s" % (
+		lines.append("Settings: onOpenAction=%s autoCheckUpdates=%s showAllChats=%s cacheTtlSeconds=%d" % (
 			get_setting("onOpenAction"),
 			get_setting("autoCheckUpdates"),
 			get_setting("showAllChats"),
+			int(round(self.CACHE_TTL)),
 		))
 		lines.append("List cache: hits=%d misses=%d last_scan_ms=%.2f" % (
 			self._cache_hits,
