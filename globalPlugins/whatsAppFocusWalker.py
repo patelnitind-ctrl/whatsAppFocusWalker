@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WhatsApp Focus Walker 0.9.4 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.5 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -13,7 +13,7 @@ Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and 
 - F2 / Alt+D: jump straight to the message input box.
 - Tab / Shift+Tab: move between Chat List, Messages, and Message Box.
 - Applications key / Shift+F10 / Insert+Space (NVDA+Space) / Shift+Enter: open
-  context menu / More options (stays normal inside edit boxes and dialogs).
+  context menu / More Options (stays normal inside edit boxes and dialogs).
 - Ctrl+Space / Ctrl+Shift+Enter: open Reactions list for the current message.
 - Shift+Space / Ctrl+Shift+S: Select or Unselect the current message.
 - Escape: close menus/dialogs, or go back to Chat List from messages.
@@ -36,6 +36,7 @@ import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 import zipfile
@@ -80,7 +81,7 @@ except Exception:  # pragma: no cover
 	wx = None
 
 CATEGORY = "WhatsApp Focus Walker"
-ADDON_VERSION = "0.9.4"
+ADDON_VERSION = "0.9.5"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -105,7 +106,8 @@ DEFAULT_SETTINGS = {
 }
 
 GITHUB_REPO = "patelnitind-ctrl/whatsAppFocusWalker"
-GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=1"
+GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10"
+GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
 UPDATE_CHECK_INTERVAL_SEC = 24 * 60 * 60
 UPDATE_STARTUP_DELAY_MS = 20000
@@ -347,7 +349,7 @@ _USAGE_HINT_PATTERNS = (
 
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
-HELP_TEXT = """WhatsApp Focus Walker 0.9.4 - Quick Help Guide
+HELP_TEXT = """WhatsApp Focus Walker 0.9.5 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -402,14 +404,14 @@ HELP_TEXT = """WhatsApp Focus Walker 0.9.4 - Quick Help Guide
 - F4 / Alt+Shift+R: Open the whole visible chat in a reading window.
 - F6 / Alt+1: Return to the chat list.
 - F7 / F8 / Alt+2: Previous / next message part or message.
-- F9: Activate the current part (Play, Download, Open).
+- F9: Activate the current part (Play, Download, Open; verifies voice playback).
 - F10: Download the message file and copy the file itself to the clipboard (paste with Ctrl+V).
 - Ctrl+C: Copy the current message text to the clipboard (outside edit box with no selection).
 - Ctrl+Shift+Enter: Open Reactions picker (alias for Ctrl+Space).
 - Ctrl+Shift+S: Select or Unselect message (alias for Shift+Space).
 - Ctrl+Shift+H: Toggle silencing repetitive WhatsApp usage hints.
 - Ctrl+F1 / Alt+Shift+H: Open this Help window.
-- F11: Write a diagnostic dump to Documents\\whatsapp-focus-dump.txt (includes key/scan timings and redacts login pairing codes).
+- F11: Write a diagnostic dump to Documents\\whatsapp-focus-dump.txt (includes key/scan timings, max slice duration, update check status, and redacts login pairing codes).
 
 Press Escape to close this window."""
 
@@ -1241,6 +1243,16 @@ def _is_bridge_wrapper(obj):
 	return False
 
 
+def _has_sender_and_time(text, desc=""):
+	"""True when text/description contains both a timestamp and sender/message label."""
+	combined = " ".join(p.strip() for p in (text or "", desc or "") if p and p.strip())
+	if len(combined) < 4 or not _ROW_TIME_RE.search(combined):
+		return False
+	stripped = _ROW_TIME_RE.sub(" ", combined)
+	stripped = re.sub(r"[\s,.:;\-–—|]+", " ", stripped).strip()
+	return len(stripped) >= 2
+
+
 def _looks_like_row_text(text, desc=""):
 	"""Language-independent check for structured row text (sender, preview, time)."""
 	combined = (text or "").strip()
@@ -1251,6 +1263,8 @@ def _looks_like_row_text(text, desc=""):
 		combined = d
 	if len(combined) < 4:
 		return False
+	if _has_sender_and_time(text, desc):
+		return True
 	if _ROW_TIME_RE.search(combined):
 		return True
 	if _sender_colon_like(combined):
@@ -1265,6 +1279,14 @@ def _unwrap_to_row(node, max_depth=3, cap=20):
 	if node is None:
 		return None
 	if role_is(node, *ROW_ROLES) and not _is_bridge_wrapper(node):
+		if _name(node) or _desc(node):
+			return node
+		# Unnamed ROW wrapping a named inner row: prefer an inner named ROW if present.
+		for sub, _d in iter_descendants(node, max_depth=2, cap=12):
+			if _is_bridge_wrapper(sub):
+				continue
+			if role_is(sub, *ROW_ROLES) and (_name(sub) or _desc(sub)):
+				return sub
 		return node
 	fallback = None
 	for sub, _d in iter_descendants(node, max_depth=max_depth, cap=cap):
@@ -1275,8 +1297,9 @@ def _unwrap_to_row(node, max_depth=3, cap=20):
 				return sub
 			if fallback is None:
 				fallback = sub
-		elif fallback is None and _looks_like_row_text(_name(sub), _desc(sub)):
-			fallback = sub
+		elif _has_sender_and_time(_name(sub), _desc(sub)) or _looks_like_row_text(_name(sub), _desc(sub)):
+			if fallback is None or _has_sender_and_time(_name(sub), _desc(sub)):
+				fallback = sub
 	return fallback if fallback is not None else node
 
 
@@ -1284,9 +1307,31 @@ def _effective_list_item(item):
 	"""Return the real row node inside a bridge/unnamed wrapper (reads 1-2 levels down)."""
 	if item is None:
 		return None
-	if _is_bridge_wrapper(item) or (not _name(item) and not _desc(item) and not role_is(item, *ROW_ROLES)):
+	if _is_bridge_wrapper(item) or (not _name(item) and not _desc(item)):
 		return _unwrap_to_row(item, max_depth=2, cap=12)
 	return item
+
+
+def _extract_item_text(k):
+	"""Return (name, desc) for k, looking 1-2 levels down when k is an unnamed row/wrapper."""
+	kn = _name(k)
+	kd = _desc(k)
+	if kn or kd:
+		return kn, kd
+	fallback_n = ""
+	fallback_d = ""
+	for sub, _sd in iter_descendants(k, max_depth=2, cap=12):
+		if _is_bridge_wrapper(sub):
+			continue
+		sn = _name(sub)
+		sd = _desc(sub)
+		if not sn and not sd:
+			continue
+		if _has_sender_and_time(sn, sd) or _looks_like_row_text(sn, sd):
+			return sn, sd
+		if not fallback_n and not fallback_d:
+			fallback_n, fallback_d = sn, sd
+	return fallback_n, fallback_d
 
 
 def _analyze_list_candidate(node, kids, tree_index, depth, fg_rect):
@@ -1308,8 +1353,7 @@ def _analyze_list_candidate(node, kids, tree_index, depth, fg_rect):
 			continue
 		if role_is(k, *ROW_ROLES):
 			row_role_count += 1
-		kd = _desc(k)
-		kn = _name(k)
+		kn, kd = _extract_item_text(k)
 		if kd:
 			desc_count += 1
 		if kn and _sender_colon_like(kn):
@@ -1357,105 +1401,55 @@ def _analyze_list_candidate(node, kids, tree_index, depth, fg_rect):
 	}
 
 
-def find_lists(foreground, max_depth=14, cap=900, fast_stop=False):
-	"""Find non-empty list containers with bounded UIA traversal."""
+SCAN_MAX_DEPTH = 10
+SCAN_NODE_CAP = 300
+SCAN_SLICE_BUDGET_MS = 18.0
+SCAN_SLICE_NODE_LIMIT = 24
+
+
+def find_lists(foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, fast_stop=False):
+	"""Find non-empty list containers with bounded UIA traversal (skipping list row subtrees)."""
 	out = []
+	if foreground is None:
+		return out
 	found_msg = False
 	found_chat = False
 	fg_rect = _fg_norm_rect(foreground)
-	for node, _depth in iter_descendants(foreground, max_depth=max_depth, cap=cap):
-		if not role_is(node, *LIST_ROLES):
-			continue
-		kids = _children(node)
-		if not kids:
-			continue
-		out.append((node, kids))
-		if fast_stop:
-			kind = _match_list_kind(node)
-			if kind == "messages":
-				found_msg = True
-			elif kind == "chats" and not _is_filter_bar(node, kids, fg_rect=fg_rect):
-				found_chat = True
-			if found_msg and found_chat:
-				break
+	stack = []
+	try:
+		for c in reversed(_children(foreground)):
+			stack.append((c, 1))
+	except Exception:
+		return out
+	visited = 0
+	while stack and visited < cap:
+		node, depth = stack.pop()
+		visited += 1
+		if role_is(node, *LIST_ROLES):
+			kids = _children(node)
+			if kids:
+				out.append((node, kids))
+				if fast_stop:
+					kind = _match_list_kind(node)
+					if kind == "messages":
+						found_msg = True
+					elif kind == "chats" and not _is_filter_bar(node, kids, fg_rect=fg_rect):
+						found_chat = True
+					if found_msg and found_chat:
+						break
+				if not any(role_is(k, *LIST_ROLES) for k in kids[:3]):
+					continue
+			else:
+				continue
+		if depth + 1 <= max_depth:
+			for c in reversed(_children(node)):
+				stack.append((c, depth + 1))
 	return out
 
 
-def _classify_lists_with_meta(foreground, max_depth=14, cap=900, focus=None):
-	"""Return (((msg_node, msg_kids), (chat_node, chat_kids)), header_node).
-
-	Language- and direction-independent structural classification:
-	1. Collects non-empty List/Table/DataGrid/TreeView containers, edit boxes,
-	   and compact header regions in a single bounded UIA traversal.
-	2. Rejects filter strips structurally (short rows of toggle buttons/tabs or
-	   horizontal strips lacking name+description items).
-	3. Walks up from the focused element (when inside foreground) so focus inside
-	   a list item always locates its owning list even in deep WebView2 trees.
-	4. Scores candidates by relationship to the message edit box and chat header,
-	   item controls/descriptions, pane width proportion (never left vs right so
-	   RTL interfaces like Arabic/Hebrew work identically), item count, and tree order.
-	5. Uses localized names ONLY as a weak tie-breaker when structure is ambiguous,
-	   never as the sole signal.
-	"""
+def _score_list_candidates(foreground, fg_rect, candidates, edit_boxes, headers):
+	"""Score structurally collected list candidates and return ((msg_pair, chat_pair), hdr_node)."""
 	empty = ((None, []), (None, []))
-	if foreground is None:
-		return empty, None
-	fg_rect = _fg_norm_rect(foreground)
-	candidates = []
-	seen_keys = set()
-	edit_boxes = []
-	headers = []
-	tree_index = 0
-	for node, depth in iter_descendants(foreground, max_depth=max_depth, cap=cap):
-		tree_index += 1
-		if role_is(node, *LIST_ROLES):
-			kids = _children(node)
-			if not kids or _is_filter_bar(node, kids, fg_rect=fg_rect):
-				continue
-			cand = _analyze_list_candidate(node, kids, tree_index, depth, fg_rect)
-			candidates.append(cand)
-			if cand["key"] is not None:
-				seen_keys.add(cand["key"])
-		elif role_is(node, "EDITABLETEXT"):
-			edit_boxes.append({
-				"node": node,
-				"rect": _norm_rect(node, fg_rect),
-				"tree_index": tree_index,
-				"ancestors": _ancestor_chain(node),
-				"name_hint": name_matches(node, MESSAGE_FIELD_WORDS),
-			})
-		elif _is_header_like(node, fg_rect=fg_rect):
-			headers.append({
-				"node": node,
-				"rect": _norm_rect(node, fg_rect),
-				"tree_index": tree_index,
-				"ancestors": _ancestor_chain(node),
-			})
-
-	# Focus ancestry: if focus sits inside a list item belonging to this window,
-	# ensure its owning list is considered even if deeper than max_depth/cap.
-	if focus is None:
-		try:
-			focus = api.getFocusObject()
-		except Exception:
-			focus = None
-	if focus is not None and _strict_ancestor_of(foreground, focus):
-		owned = owning_list_for(focus, fg=foreground)
-		if owned is not None:
-			owned_key = element_key(owned)
-			matched = None
-			for c in candidates:
-				if c["key"] == owned_key or same_element(c["node"], owned):
-					matched = c
-					break
-			if matched is None:
-				kids = _children(owned)
-				if kids and not _is_filter_bar(owned, kids, fg_rect=fg_rect):
-					matched = _analyze_list_candidate(owned, kids, tree_index + 1, 0, fg_rect)
-					candidates.append(matched)
-			if matched is not None:
-				matched["contains_focus"] = True
-
 	if not candidates:
 		return empty, None
 
@@ -1503,7 +1497,6 @@ def _classify_lists_with_meta(foreground, max_depth=14, cap=900, focus=None):
 					chat_score += 3
 					has_structural_signal = True
 			else:
-				# Without bounds, use tree proximity and shared parent container.
 				shared = _shared_ancestor_depth(c["ancestors"], msg_edit["ancestors"])
 				if msg_edit["tree_index"] > c["tree_index"] and (
 					shared >= 18 or (len(candidates) == 1 and msg_edit["name_hint"])
@@ -1589,10 +1582,7 @@ def _classify_lists_with_meta(foreground, max_depth=14, cap=900, focus=None):
 			"has_structural_signal": has_structural_signal,
 		})
 
-	# Compare side-by-side non-overlapping pairs: wider pane is messages, narrower is chats;
-	# tree order acts only as a gentle tie-breaker when other structural cues are present.
 	if len(scores) >= 2:
-		# Check if at least two candidates have real bounds or structural cues.
 		any_struct = any(s["has_structural_signal"] for s in scores)
 		if any_struct:
 			ordered = sorted(scores, key=lambda s: s["cand"]["tree_index"])
@@ -1608,16 +1598,13 @@ def _classify_lists_with_meta(foreground, max_depth=14, cap=900, focus=None):
 							s_late["msg_score"] += 2
 							s_early["chat_score"] += 2
 						else:
-							# Equal-width separate panes: tree order breaks the tie (LTR & RTL safe).
 							s_early["chat_score"] += 1
 							s_late["msg_score"] += 1
-					# Slightly favor multi-item lists when breaking ties.
 					if s_early["cand"]["count"] >= 2 and s_late["cand"]["count"] == 1:
 						s_early["chat_score"] += 1 if not s_early["paired_with_msg_edit"] else 0
 					elif s_late["cand"]["count"] >= 2 and s_early["cand"]["count"] == 1:
 						s_late["chat_score"] += 1 if not s_late["paired_with_msg_edit"] else 0
 
-	# Choose best valid (msg, chat) assignment with msg is not chat.
 	def _valid_msg(s):
 		return s["has_structural_signal"] and s["msg_score"] >= 3
 
@@ -1662,11 +1649,142 @@ def _classify_lists_with_meta(foreground, max_depth=14, cap=900, focus=None):
 	return (msg_pair, chat_pair), hdr_node
 
 
-def classify_lists(foreground, max_depth=14, cap=900, focus=None):
+class _IncrementalListClassifier:
+	"""Bounded, time-sliced structural UIA list classifier keeping main-thread slices <= ~18 ms."""
+
+	def __init__(self, foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, focus=None):
+		self.fg = foreground
+		self.max_depth = max_depth
+		self.cap = cap
+		self.focus = focus
+		self.fg_rect = _fg_norm_rect(foreground) if foreground is not None else None
+		self.candidates = []
+		self.seen_keys = set()
+		self.edit_boxes = []
+		self.headers = []
+		self.tree_index = 0
+		self.visited = 0
+		self.stack = []
+		self.done = foreground is None
+		self.result = (((None, []), (None, [])), None)
+		self.total_scan_ms = 0.0
+		self.max_slice_ms = 0.0
+		if not self.done:
+			try:
+				for c in reversed(_children(foreground)):
+					self.stack.append((c, 1))
+			except Exception:
+				self.stack = []
+			if not self.stack:
+				self.done = True
+
+	def _finalize(self):
+		focus = self.focus
+		if focus is None:
+			try:
+				focus = api.getFocusObject()
+			except Exception:
+				focus = None
+		if focus is not None and _strict_ancestor_of(self.fg, focus):
+			owned = owning_list_for(focus, fg=self.fg)
+			if owned is not None:
+				owned_key = element_key(owned)
+				matched = None
+				for c in self.candidates:
+					if c["key"] == owned_key or same_element(c["node"], owned):
+						matched = c
+						break
+				if matched is None:
+					kids = _children(owned)
+					if kids and not _is_filter_bar(owned, kids, fg_rect=self.fg_rect):
+						matched = _analyze_list_candidate(owned, kids, self.tree_index + 1, 0, self.fg_rect)
+						self.candidates.append(matched)
+				if matched is not None:
+					matched["contains_focus"] = True
+		self.result = _score_list_candidates(
+			self.fg, self.fg_rect, self.candidates, self.edit_boxes, self.headers
+		)
+		self.done = True
+
+	def step(self, slice_budget_ms=SCAN_SLICE_BUDGET_MS, slice_node_limit=SCAN_SLICE_NODE_LIMIT):
+		if self.done:
+			return True, 0.0
+		t0 = time.perf_counter()
+		nodes_in_slice = 0
+		while self.stack and self.visited < self.cap:
+			node, depth = self.stack.pop()
+			self.visited += 1
+			nodes_in_slice += 1
+			self.tree_index += 1
+			skip_children = False
+			if role_is(node, *LIST_ROLES):
+				kids = _children(node)
+				if not kids:
+					skip_children = True
+				elif not _is_filter_bar(node, kids, fg_rect=self.fg_rect):
+					cand = _analyze_list_candidate(node, kids, self.tree_index, depth, self.fg_rect)
+					self.candidates.append(cand)
+					if cand["key"] is not None:
+						self.seen_keys.add(cand["key"])
+					# Never walk 200+ row subtrees inside an already-analyzed list.
+					if not any(role_is(k, *LIST_ROLES) for k in kids[:3]):
+						skip_children = True
+			elif role_is(node, "EDITABLETEXT"):
+				self.edit_boxes.append({
+					"node": node,
+					"rect": _norm_rect(node, self.fg_rect),
+					"tree_index": self.tree_index,
+					"ancestors": _ancestor_chain(node),
+					"name_hint": name_matches(node, MESSAGE_FIELD_WORDS),
+				})
+			elif _is_header_like(node, fg_rect=self.fg_rect):
+				self.headers.append({
+					"node": node,
+					"rect": _norm_rect(node, self.fg_rect),
+					"tree_index": self.tree_index,
+					"ancestors": _ancestor_chain(node),
+				})
+			if not skip_children and depth + 1 <= self.max_depth:
+				for c in reversed(_children(node)):
+					self.stack.append((c, depth + 1))
+			if not self.stack or self.visited >= self.cap:
+				self._finalize()
+				break
+			elapsed_ms = (time.perf_counter() - t0) * 1000.0
+			if (slice_budget_ms > 0 and elapsed_ms >= slice_budget_ms) or (
+				slice_node_limit > 0 and nodes_in_slice >= slice_node_limit
+			):
+				self.total_scan_ms += elapsed_ms
+				if elapsed_ms > self.max_slice_ms:
+					self.max_slice_ms = elapsed_ms
+				return False, elapsed_ms
+		if not self.done:
+			self._finalize()
+		elapsed_ms = (time.perf_counter() - t0) * 1000.0
+		self.total_scan_ms += elapsed_ms
+		if elapsed_ms > self.max_slice_ms:
+			self.max_slice_ms = elapsed_ms
+		return True, elapsed_ms
+
+	def run_all(self):
+		while not self.done:
+			self.step(slice_budget_ms=0, slice_node_limit=0)
+		return self.result
+
+
+def _classify_lists_with_meta(foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, focus=None):
+	"""Return (((msg_node, msg_kids), (chat_node, chat_kids)), header_node)."""
+	if foreground is None:
+		return ((None, []), (None, [])), None
+	scanner = _IncrementalListClassifier(foreground, max_depth=max_depth, cap=cap, focus=focus)
+	return scanner.run_all()
+
+
+def classify_lists(foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, focus=None):
 	"""Return ((message_list, message_items), (chat_list, chat_items)).
 
 	Uses language- and direction-independent structural detection; see
-	_classify_lists_with_meta for details.
+	_score_list_candidates for details.
 	"""
 	result, _hdr = _classify_lists_with_meta(
 		foreground, max_depth=max_depth, cap=cap, focus=focus
@@ -1804,6 +1922,42 @@ def _is_filter_pill_obj(obj):
 	return any(w in label for w in ("unread filter", "chat filter", "filter by"))
 
 
+def _has_message_controls(obj):
+	"""True when obj contains interactive message-only controls (play, download, slider, checkbox, links)."""
+	if obj is None:
+		return False
+	btns = 0
+	for sub, _sd in iter_descendants(obj, max_depth=3, cap=30):
+		if role_is(sub, "SLIDER", "CHECKBOX", "LINK"):
+			return True
+		if role_is(sub, "BUTTON", "TOGGLEBUTTON", "SPLITBUTTON", "MENUBUTTON"):
+			if is_context_menu_trigger(sub):
+				continue
+			btns += 1
+			if btns >= 2:
+				return True
+			lbl = (_name(sub) + " " + _desc(sub)).lower()
+			if any(w in lbl for w in PLAY_WORDS + DOWNLOAD_WORDS + READ_MORE_WORDS + REACT_WORDS):
+				return True
+	return False
+
+
+def _in_chat_side_pane(fg, obj):
+	"""True when obj sits in the chat list column without matching wide/outgoing LTR message rows."""
+	fg_rect = _fg_norm_rect(fg)
+	obj_rect = _norm_rect(obj, fg_rect)
+	if fg_rect is None or obj_rect is None or fg_rect[2] <= 0:
+		return False
+	fl, _ft, fw, _fh = fg_rect
+	if obj_rect[2] > fw * 0.55:
+		return False
+	center_x = obj_rect[0] + obj_rect[2] * 0.5
+	if center_x < (fl + fw * 0.45):
+		return True
+	# Right-side match only when the row has an explicit chat-row context menu cue (RTL chat pane).
+	return center_x > (fl + fw * 0.55) and _has_chat_row_context_menu_cue(obj)
+
+
 def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
 	"""Return the chat-list row containing focus (never a filter pill or message row)."""
 	if fg is None or focus is None:
@@ -1825,8 +1979,8 @@ def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
 		if focus is chat_node or same_element(chat_node, focus):
 			return focus
 	# Fallback for WebView2 / WinUI layouts where the chat list is not yet cached or lacks a standard LIST role:
-	# walk through unnamed/bridge containers to find a row/DataItem/ListItem (identified by role,
-	# structured sender/preview/time text, or context-menu cue) in either outer side pane (LTR/RTL safe).
+	# walk through unnamed/bridge containers to find a row/DataItem/ListItem or named child with sender+time
+	# in the chat side pane (never matching message rows with media/message controls).
 	cur = focus
 	if _is_bridge_wrapper(cur):
 		unwrapped = _unwrap_to_row(cur, max_depth=3, cap=16)
@@ -1835,16 +1989,22 @@ def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
 	if is_context_menu_trigger(cur):
 		cur = _parent(cur)
 	for _ in range(8):
-		if cur is None or role_is(cur, "DESKTOP", "WINDOW"):
+		if cur is None or role_is(cur, "DESKTOP", "WINDOW", *LIST_ROLES):
 			break
 		if _is_bridge_wrapper(cur):
 			cur = _parent(cur)
 			continue
-		if role_is(cur, *ROW_ROLES, *MESSAGE_ROLES):
+		if role_is(cur, *ROW_ROLES) or (
+			not role_is(cur, *MESSAGE_ROLES, *EDIT_ROLES, *CONTROL_ROLES)
+			and (_has_sender_and_time(_name(cur), _desc(cur)) or _has_chat_row_context_menu_cue(cur))
+		):
 			if _is_filter_pill_obj(cur):
 				return None
-			if _in_side_pane(fg, cur):
-				if _has_chat_row_context_menu_cue(cur) or _looks_like_row_text(_name(cur), _desc(cur)):
+			if _has_message_controls(cur):
+				return None
+			if _in_chat_side_pane(fg, cur) or _has_chat_row_context_menu_cue(cur):
+				kn, kd = _extract_item_text(cur)
+				if _has_chat_row_context_menu_cue(cur) or _has_sender_and_time(kn, kd) or _looks_like_row_text(kn, kd):
 					return cur
 			break
 		cur = _parent(cur)
@@ -1955,13 +2115,13 @@ def looks_like_message(obj):
 	desc = _desc(obj)
 	if (name or desc) and collect_controls(obj, cap=1):
 		return True
-	if _looks_like_row_text(name, desc) and not role_is(obj, *LIST_ROLES, *EDIT_ROLES, *CONTROL_ROLES):
+	if (_has_sender_and_time(name, desc) or _looks_like_row_text(name, desc)) and not role_is(obj, *LIST_ROLES, *EDIT_ROLES, *CONTROL_ROLES):
 		return True
 	return False
 
 
 def _find_message_descendant(obj, max_depth=4, cap=40):
-	"""Find the real message row beneath a focused section or unnamed container."""
+	"""Find the real message row (or named child with sender and time) beneath a wrapper."""
 	if obj is None:
 		return None
 	fallback = None
@@ -1971,6 +2131,9 @@ def _find_message_descendant(obj, max_depth=4, cap=40):
 		if role_is(sub, *ROW_ROLES):
 			if _name(sub) or _desc(sub) or collect_controls(sub, cap=1):
 				return sub
+			if fallback is None:
+				fallback = sub
+		elif _has_sender_and_time(_name(sub), _desc(sub)) and not role_is(sub, *LIST_ROLES, *EDIT_ROLES, *CONTROL_ROLES):
 			if fallback is None:
 				fallback = sub
 		elif fallback is None and looks_like_message(sub):
@@ -1988,19 +2151,33 @@ def _nearest_message_row(obj, max_siblings=6):
 			cur = step_fn(cur)
 			if cur is None:
 				break
-			if looks_like_message(cur):
+			if role_is(cur, *ROW_ROLES) and not _is_bridge_wrapper(cur):
 				return cur
 			sub = _find_message_descendant(cur, max_depth=3, cap=16)
 			if sub is not None:
 				return sub
+			if looks_like_message(cur):
+				return cur
 	return None
 
 
 def find_message_container(focus):
 	if focus is None:
 		return None
-	# 1. If focus sits on a section, DesktopChildSiteBridge, or unnamed wrapper,
-	#    look beneath it for the actual message row first.
+	# 1. Walk upward up to 14 hops looking for a carrying row role (ROW/DATAITEM/LISTITEM)
+	#    first, while recording the closest non-row message-like node on the chain.
+	msg_candidate = None
+	cur = focus
+	for _ in range(14):
+		if cur is None or role_is(cur, "DESKTOP", "WINDOW", *LIST_ROLES):
+			break
+		if role_is(cur, *ROW_ROLES) and not _is_bridge_wrapper(cur):
+			return cur
+		if msg_candidate is None and looks_like_message(cur):
+			msg_candidate = cur
+		cur = _parent(cur)
+	# 2. If focus sits on a section, DesktopChildSiteBridge, or unnamed wrapper with no ROW ancestor,
+	#    accept a descendant carrying a row role or a named child with sender and time (even UNKNOWN role).
 	if not role_is(focus, *LIST_ROLES, *EDIT_ROLES, "DESKTOP", "WINDOW"):
 		if _is_bridge_wrapper(focus) or role_is(focus, "SECTION") or (
 			role_is(focus, *CONTAINER_WRAPPER_ROLES) and not _name(focus)
@@ -2008,21 +2185,17 @@ def find_message_container(focus):
 			inner = _find_message_descendant(focus)
 			if inner is not None:
 				return inner
-	# 2. Walk upward up to 14 hops (skipping bridge/unnamed containers and stopping at list/window).
+	if msg_candidate is not None:
+		return msg_candidate
+	# 3. Last resort: walk up wrapper/section ancestors and check nearest row siblings at each hop.
 	cur = focus
-	for _ in range(14):
+	for _ in range(4):
 		if cur is None or role_is(cur, "DESKTOP", "WINDOW", *LIST_ROLES):
 			break
-		if looks_like_message(cur):
-			return cur
+		near = _nearest_message_row(cur)
+		if near is not None:
+			return near
 		cur = _parent(cur)
-	# 3. Last resort: find the nearest message row sibling around focus or its wrapper parent.
-	near = _nearest_message_row(focus)
-	if near is not None:
-		return near
-	parent = _parent(focus)
-	if parent is not None and not role_is(parent, "DESKTOP", "WINDOW", *LIST_ROLES):
-		return _nearest_message_row(parent)
 	return None
 
 
@@ -2343,6 +2516,38 @@ def downloads_dir():
 		return None
 
 
+def _click_object_screen_center(obj):
+	"""Click the screen center of a UIA control when UIA doAction() has no effect."""
+	if obj is None:
+		return False
+	hook = getattr(obj, "click", None)
+	if callable(hook):
+		try:
+			hook()
+			return True
+		except Exception:
+			pass
+	loc = _location(obj)
+	if not loc or len(loc) < 4:
+		return False
+	try:
+		left, top, width, height = (float(loc[0]), float(loc[1]), float(loc[2]), float(loc[3]))
+	except Exception:
+		return False
+	if width <= 0 or height <= 0:
+		return False
+	cx = int(round(left + width * 0.5))
+	cy = int(round(top + height * 0.5))
+	try:
+		user32 = ctypes.windll.user32
+		user32.SetCursorPos(cx, cy)
+		user32.mouse_event(0x0002, 0, 0, 0, 0)
+		user32.mouse_event(0x0004, 0, 0, 0, 0)
+		return True
+	except Exception:
+		return False
+
+
 def snapshot_downloads():
 	folder = downloads_dir()
 	seen = set()
@@ -2476,10 +2681,18 @@ def parse_release_payload(payload):
 	"""Extract release metadata from GitHub Releases API JSON response."""
 	release = None
 	if isinstance(payload, list):
+		best_ver = None
 		for item in payload:
-			if isinstance(item, dict) and not item.get("draft"):
+			if not isinstance(item, dict) or item.get("draft"):
+				continue
+			tag = str(item.get("tag_name") or item.get("name") or "")
+			ver = parse_version(tag) if tag else None
+			if release is None:
 				release = item
-				break
+				best_ver = ver
+			elif ver is not None and (best_ver is None or ver > best_ver):
+				release = item
+				best_ver = ver
 	elif isinstance(payload, dict) and not payload.get("draft"):
 		release = payload
 	if not release:
@@ -2516,10 +2729,9 @@ def parse_release_payload(payload):
 	}
 
 
-def fetch_latest_release(api_url=GITHUB_RELEASES_API, timeout=UPDATE_HTTP_TIMEOUT_SEC):
-	"""Fetch latest non-draft GitHub release (including public betas)."""
+def _fetch_release_json(api_url, timeout=UPDATE_HTTP_TIMEOUT_SEC):
 	if not _is_safe_github_url(api_url):
-		return None
+		return None, "Unsafe URL"
 	req = urllib.request.Request(
 		api_url,
 		headers={
@@ -2527,12 +2739,66 @@ def fetch_latest_release(api_url=GITHUB_RELEASES_API, timeout=UPDATE_HTTP_TIMEOU
 			"Accept": "application/vnd.github+json",
 		},
 	)
-	try:
-		with urllib.request.urlopen(req, timeout=timeout) as resp:
-			raw = resp.read().decode("utf-8", errors="replace")
-		return parse_release_payload(json.loads(raw))
-	except Exception:
-		return None
+	with urllib.request.urlopen(req, timeout=timeout) as resp:
+		raw = resp.read().decode("utf-8", errors="replace")
+	return parse_release_payload(json.loads(raw)), ""
+
+
+def fetch_latest_release_detailed(
+	api_url=GITHUB_RELEASES_API,
+	fallback_url=GITHUB_LATEST_RELEASE_API,
+	timeout=UPDATE_HTTP_TIMEOUT_SEC,
+	retry_delay=2.0,
+):
+	"""Fetch latest non-draft GitHub release with retry, fallback, and error detail."""
+	urls = [api_url]
+	if api_url == GITHUB_RELEASES_API and fallback_url and fallback_url != api_url:
+		urls.append(fallback_url)
+	last_error = ""
+	for url in urls:
+		if not _is_safe_github_url(url):
+			last_error = "Unsafe URL"
+			continue
+		for attempt in range(2):
+			try:
+				release, err = _fetch_release_json(url, timeout=timeout)
+				if release is not None:
+					return release, ""
+				if err:
+					last_error = err
+				else:
+					last_error = "No published release found"
+				break
+			except urllib.error.HTTPError as e:
+				code = getattr(e, "code", None)
+				last_error = f"HTTP {code}" if code is not None else "HTTPError"
+				if code is not None and 500 <= int(code) < 600 and attempt == 0:
+					if retry_delay > 0:
+						time.sleep(retry_delay)
+					continue
+				break
+			except Exception as e:
+				last_error = type(e).__name__ or "Error"
+				if attempt == 0:
+					if retry_delay > 0:
+						time.sleep(retry_delay)
+					continue
+				break
+	return None, last_error
+
+
+def fetch_latest_release(api_url=GITHUB_RELEASES_API, timeout=UPDATE_HTTP_TIMEOUT_SEC):
+	"""Fetch latest non-draft GitHub release (including public betas)."""
+	release, _err = fetch_latest_release_detailed(
+		api_url=api_url,
+		fallback_url=(GITHUB_LATEST_RELEASE_API if api_url == GITHUB_RELEASES_API else ""),
+		timeout=timeout,
+		retry_delay=2.0,
+	)
+	return release
+
+
+_ORIG_FETCH_LATEST_RELEASE = fetch_latest_release
 
 
 def download_addon_file(download_url, asset_name="", dest_dir=None, timeout=30):
@@ -2754,6 +3020,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._cache_hits = 0
 		self._cache_misses = 0
 		self._last_lists_scan_ms = 0.0
+		self._last_lists_max_slice_ms = 0.0
+		self._last_update_check_at = ""
+		self._last_update_result = "not checked"
+		self._last_update_remote_tag = ""
+		self._last_update_error = ""
 		self._update_menu_item = None
 		self._update_dialog_open = False
 		self._install_tools_menu()
@@ -3008,7 +3279,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		return ttl
 
 	def _schedule_lists_refresh(self, fg, win_key):
-		"""Queue at most one deferred list scan per window via core.callLater."""
+		"""Queue at most one time-sliced deferred list scan per window via core.callLater."""
 		if self._terminated or win_key is None or win_key in self._refresh_pending:
 			return False
 		self._refresh_pending.add(win_key)
@@ -3020,14 +3291,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._refresh_pending.discard(win_key)
 			return False
 
-	def _scan_and_swap_lists(self, fg, win_key):
-		"""Run _classify_lists_with_meta and atomically swap the complete entry in."""
-		self._cache_misses += 1
-		t0 = time.perf_counter()
-		result, header_node = _classify_lists_with_meta(fg)
-		elapsed_ms = (time.perf_counter() - t0) * 1000.0
+	def _finalize_lists_scan(self, fg, win_key, result, header_node, elapsed_ms, max_slice_ms=None):
 		now = time.monotonic()
 		self._last_lists_scan_ms = elapsed_ms
+		self._last_lists_max_slice_ms = elapsed_ms if max_slice_ms is None else max_slice_ms
 		self._record_timing("lists_scan", elapsed_ms, cache_hit=False)
 		cur_header = _chat_header_title(fg, header_node)
 		msg_node, chat_node = result[0][0], result[1][0]
@@ -3051,18 +3318,76 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._cache_gen += 1
 		return result
 
-	def _refresh_lists_async(self, fg, win_key, token):
-		"""Deferred list refresh invoked via core.callLater after the key press completes."""
-		self._refresh_pending.discard(win_key)
+	def _scan_and_swap_lists(self, fg, win_key):
+		"""Run _classify_lists_with_meta and atomically swap the complete entry in."""
+		self._cache_misses += 1
+		t0 = time.perf_counter()
+		result, header_node = _classify_lists_with_meta(fg)
+		elapsed_ms = (time.perf_counter() - t0) * 1000.0
+		return self._finalize_lists_scan(
+			fg, win_key, result, header_node, elapsed_ms, max_slice_ms=elapsed_ms
+		)
+
+	def _refresh_lists_async(
+		self,
+		fg,
+		win_key,
+		token,
+		scanner=None,
+		slice_budget_ms=SCAN_SLICE_BUDGET_MS,
+		slice_node_limit=SCAN_SLICE_NODE_LIMIT,
+	):
+		"""Time-sliced deferred list refresh via core.callLater (~18 ms slices, <= 50 ms cap)."""
 		if self._terminated or token != self._refresh_token:
+			self._refresh_pending.discard(win_key)
 			return
 		cur_fg = self._whatsapp_window()
 		target_fg = cur_fg if (cur_fg is not None and self._win_key(cur_fg) == win_key) else fg
 		if target_fg is None or self._win_key(target_fg) != win_key:
+			self._refresh_pending.discard(win_key)
 			return
 		if cur_fg is not None and self._win_key(cur_fg) != win_key:
+			self._refresh_pending.discard(win_key)
 			return
-		self._scan_and_swap_lists(target_fg, win_key)
+		if scanner is None:
+			self._cache_misses += 1
+			try:
+				focus = api.getFocusObject()
+			except Exception:
+				focus = None
+			scanner = _IncrementalListClassifier(
+				target_fg, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, focus=focus
+			)
+		done, _slice_ms = scanner.step(
+			slice_budget_ms=slice_budget_ms,
+			slice_node_limit=slice_node_limit,
+		)
+		if not done:
+			try:
+				self._refresh_pending.add(win_key)
+				core.callLater(
+					1,
+					self._refresh_lists_async,
+					target_fg,
+					win_key,
+					token,
+					scanner,
+					slice_budget_ms,
+					slice_node_limit,
+				)
+				return
+			except Exception:
+				scanner.run_all()
+		self._refresh_pending.discard(win_key)
+		result, header_node = scanner.result
+		self._finalize_lists_scan(
+			target_fg,
+			win_key,
+			result,
+			header_node,
+			scanner.total_scan_ms,
+			max_slice_ms=scanner.max_slice_ms,
+		)
 
 	def _lists(self, fg, force=False):
 		"""Return ((msg_node, msg_kids), (chat_node, chat_kids)) from per-window cache.
@@ -3370,9 +3695,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				container = find_message_container(focus)
 				if container is not None:
 					return container
-			if self._chat_row_from_focus(fg, focus) is not None:
-				return None
-			msg_node, kids = self._lists(fg)[0]
+			(msg_node, kids), (chat_node, chat_kids) = self._lists(fg)
 			if msg_node is not None:
 				if same_element(focus, msg_node) and kids:
 					return _unwrap_to_row(kids[-1])
@@ -3382,8 +3705,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 						return container
 					if kids:
 						return _unwrap_to_row(kids[-1])
+			if chat_node is not None and chat_kids:
+				if same_element(focus, chat_node) or is_ancestor_of(chat_node, focus, max_hops=12):
+					return None
 			if role_is(focus, *EDIT_ROLES):
 				return _unwrap_to_row(kids[-1]) if kids else None
+			if self._chat_row_from_focus(fg, focus) is not None:
+				return None
 			# Cold-cache / WebView2 section fallback: resolve the message under the focused
 			# section or unnamed container, or the nearest message row sibling.
 			if not role_is(focus, *LIST_ROLES, "DESKTOP", "WINDOW") and not in_popup_or_dialog(focus):
@@ -3533,54 +3861,150 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			speak_now(text)
 
-	def _delayed_read_expanded_message(self, fg, idx, speak_only=False, rounds_left=3):
+	def _find_container_by_key(self, fg, target_key, container_hint=None):
+		_msg, kids = self._lists(fg)[0]
+		if target_key is not None:
+			for k in kids:
+				if element_key(k) == target_key:
+					return k
+		if container_hint is not None:
+			for k in kids:
+				if same_element(k, container_hint):
+					return k
+		# Check live focus/container in case the list cache hasn't refreshed yet
+		cur = self._current_container(fg)
+		if cur is not None:
+			if target_key is not None and element_key(cur) == target_key:
+				return cur
+			if container_hint is not None and same_element(cur, container_hint):
+				return cur
+		if container_hint is not None:
+			try:
+				if message_text(container_hint, clean_hints=self._silence_hints, clean_phones=self._filter_phones):
+					return container_hint
+			except Exception:
+				pass
+		return None
+
+	def _delayed_read_expanded_message(
+		self,
+		fg,
+		target_key,
+		initial_text="",
+		speak_only=False,
+		rounds_left=3,
+		container_hint=None,
+	):
 		try:
-			_msg, kids = self._lists(fg, force=True)[0]
-			container = kids[idx] if 0 <= idx < len(kids) else (kids[-1] if kids else None)
+			container = self._find_container_by_key(fg, target_key, container_hint=container_hint)
 			if container is None:
-				self._say("Message text not found.")
+				if rounds_left > 0:
+					core.callLater(
+						400,
+						self._delayed_read_expanded_message,
+						fg,
+						target_key,
+						initial_text,
+						speak_only,
+						rounds_left - 1,
+						container_hint,
+					)
+					return
+				if speak_only:
+					if initial_text:
+						self._say(f"{initial_text}. Could not expand. Reading what is shown.")
+					else:
+						self._say("Could not expand. Reading what is shown.")
+				elif container_hint is not None:
+					self._open_message_window(fg, container_hint)
+				else:
+					self._say("Could not expand. Reading what is shown.")
 				return
-			if rounds_left > 0:
-				more = find_button_by_words(container, READ_MORE_WORDS, max_depth=3, cap=80)
-				if more is not None:
-					try:
-						more.doAction()
-						core.callLater(400, self._delayed_read_expanded_message, fg, idx, speak_only, rounds_left - 1)
-						return
-					except Exception:
-						pass
+
+			cur_text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
+			more = find_button_by_words(container, READ_MORE_WORDS, max_depth=3, cap=80)
+			if more is not None and rounds_left > 0:
+				try:
+					more.doAction()
+				except Exception:
+					_click_object_screen_center(more)
+				core.callLater(
+					400,
+					self._delayed_read_expanded_message,
+					fg,
+					target_key,
+					initial_text,
+					speak_only,
+					rounds_left - 1,
+					container,
+				)
+				return
+			if not cur_text and rounds_left > 0:
+				core.callLater(
+					400,
+					self._delayed_read_expanded_message,
+					fg,
+					target_key,
+					initial_text,
+					speak_only,
+					rounds_left - 1,
+					container,
+				)
+				return
+
+			unexpanded = (more is not None and len(cur_text) <= len(initial_text)) or (not cur_text)
+			best_text = cur_text if len(cur_text) > len(initial_text) else (cur_text or initial_text)
+			if unexpanded:
+				if speak_only:
+					if best_text:
+						self._say(f"{best_text}. Could not expand. Reading what is shown.")
+					else:
+						self._say("Could not expand. Reading what is shown.")
+				else:
+					self._open_message_window(fg, container)
+				return
+
 			if speak_only:
-				text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
-				self._say(text or "Message text not found.")
+				self._say(best_text or "Message text not found.")
 			else:
 				self._open_message_window(fg, container)
-		except Exception:
-			self._say("Could not read the message.")
+		except Exception as e:
+			if initial_text and speak_only:
+				self._say(f"{initial_text}. Could not expand. Reading what is shown.")
+			else:
+				self._say(f"Could not read the message: {type(e).__name__}.")
 
 	def _read_or_expand_message(self, fg, container, speak_only=False):
 		"""Expand all 'Read more' sections automatically, then speak or open reading window."""
-		if container is None:
-			self._say("No message found.")
-			return
-		_msg, kids = self._lists(fg)[0]
-		idx = -1
-		for i, k in enumerate(kids):
-			if same_element(k, container):
-				idx = i
-				break
-		more = find_button_by_words(container, READ_MORE_WORDS, max_depth=3, cap=80)
-		if more is not None:
-			try:
-				more.doAction()
-				core.callLater(400, self._delayed_read_expanded_message, fg, idx, speak_only, 3)
+		try:
+			if container is None:
+				self._say("No message found.")
 				return
-			except Exception:
-				pass
-		if speak_only:
-			text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
-			self._say(text or "Message text not found.")
-		else:
-			self._open_message_window(fg, container)
+			initial_text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
+			target_key = element_key(container)
+			more = find_button_by_words(container, READ_MORE_WORDS, max_depth=3, cap=80)
+			if more is not None:
+				try:
+					more.doAction()
+				except Exception:
+					_click_object_screen_center(more)
+				core.callLater(
+					400,
+					self._delayed_read_expanded_message,
+					fg,
+					target_key,
+					initial_text,
+					speak_only,
+					3,
+					container,
+				)
+				return
+			if speak_only:
+				self._say(initial_text or "Message text not found.")
+			else:
+				self._open_message_window(fg, container)
+		except Exception as e:
+			self._say(f"Could not read the message: {type(e).__name__}.")
 
 	def _delayed_find_and_select(self, attempts_left=3):
 		try:
@@ -3725,6 +4149,68 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				"%s was downloaded to Downloads, but could not be placed on the clipboard." % name,
 			)
 
+	def _is_play_control(self, obj):
+		if obj is None or role_is(obj, "SLIDER", "LINK"):
+			return False
+		combined = (_name(obj) + " " + _desc(obj)).lower()
+		if not combined.strip():
+			return False
+		if any(w in combined for w in DOWNLOAD_WORDS):
+			return False
+		if "play or pause" in combined:
+			return True
+		return any(w in combined for w in PLAY_WORDS)
+
+	def _playback_snapshot(self, obj, container=None):
+		name_val = ""
+		desc_val = ""
+		val_str = ""
+		try:
+			name_val = _name(obj)
+			desc_val = _desc(obj)
+			val_str = _val(obj)
+		except Exception:
+			pass
+		scope = container
+		if scope is None:
+			try:
+				scope = find_message_container(obj) or _parent(obj) or obj
+			except Exception:
+				scope = obj
+		sliders = []
+		play_controls = []
+		if scope is not None:
+			try:
+				for node in iter_descendants(scope, max_depth=4, cap=50):
+					if role_is(node, "SLIDER"):
+						sliders.append((_name(node), _val(node)))
+					elif role_is(node, "BUTTON", "TOGGLEBUTTON"):
+						txt = (_name(node) + " " + _desc(node)).lower()
+						if "play or pause" in txt or any(w in txt for w in PLAY_WORDS):
+							play_controls.append((_name(node), _desc(node), _val(node)))
+			except Exception:
+				pass
+		return (name_val, desc_val, val_str, bool(sliders), tuple(sliders[:2]), tuple(play_controls[:4]))
+
+	def _verify_playback_step(self, obj, container, before, step):
+		if self._terminated:
+			return
+		try:
+			after = self._playback_snapshot(obj, container)
+			if after != before:
+				speak_now("Playing.")
+				return
+			if step == 1:
+				core.callLater(800, self._verify_playback_step, obj, container, before, 2)
+				return
+			if step == 2:
+				_click_object_screen_center(obj)
+				core.callLater(400, self._verify_playback_step, obj, container, before, 3)
+				return
+			speak_now("Could not start playback. Press Enter on Play, or open the message menu and choose Play.")
+		except Exception:
+			speak_now("Could not start playback. Press Enter on Play, or open the message menu and choose Play.")
+
 	def _activate_obj(self, obj, gesture=None, open_text_fallback=False):
 		if obj is None:
 			speak_now("Move to a message or button first.")
@@ -3734,6 +4220,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if fg is not None:
 				self._open_message_window(fg, obj)
 				return
+		is_play = self._is_play_control(obj)
+		container = self._container if is_play else None
+		before = self._playback_snapshot(obj, container) if is_play else None
 		self._internal_focus = True
 		try:
 			obj.setFocus()
@@ -3741,6 +4230,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			pass
 		finally:
 			self._internal_focus = False
+		if is_play:
+			try:
+				obj.doAction()
+			except Exception:
+				pass
+			core.callLater(400, self._verify_playback_step, obj, container, before, 1)
+			return
 		try:
 			obj.doAction()
 			label = describe_control_label(obj, controls=self._stops[1:] if self._stops else None)
@@ -4641,11 +5137,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		category=CATEGORY,
 	)
 	def script_speakCompleteMessage(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None:
-			return self._pass_through(gesture)
-		container = self._current_container(fg)
-		self._read_or_expand_message(fg, container, speak_only=True)
+		try:
+			fg = self._whatsapp_window()
+			if fg is None:
+				return self._pass_through(gesture)
+			container = self._current_container(fg)
+			self._read_or_expand_message(fg, container, speak_only=True)
+		except Exception as e:
+			speak_now(f"Could not read the message: {type(e).__name__}.")
 
 	@script(
 		description="Repeat the last spoken message aloud (Alt+Shift+L)",
@@ -4772,10 +5271,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return
 		if self._update_thread is not None and self._update_thread.is_alive():
 			if manual:
-				speak_now("Already checking for updates.")
+				speak_now("Checking for updates.")
 			return
 		if manual:
-			speak_now("Checking for WhatsApp Focus Walker updates.")
+			speak_now("Checking for updates.")
 		self._update_thread = threading.Thread(
 			target=self._update_worker,
 			args=(manual,),
@@ -4784,33 +5283,50 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._update_thread.start()
 
 	def _update_worker(self, manual=False):
-		release = fetch_latest_release()
+		now = time.time()
+		err = ""
+		if fetch_latest_release is _ORIG_FETCH_LATEST_RELEASE:
+			release, err = fetch_latest_release_detailed()
+		else:
+			try:
+				release = fetch_latest_release()
+				if release is None:
+					err = "No published release found"
+			except Exception as e:
+				release = None
+				err = type(e).__name__ or "Error"
 		if self._terminated:
 			return
-		state_data = load_update_state()
-		state_data["last_check"] = time.time()
-		save_update_state(state_data)
+		self._last_update_check_at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
 		if release is None:
+			self._last_update_result = "error"
+			self._last_update_remote_tag = ""
+			self._last_update_error = err or "Unknown error"
 			if manual:
-				core.callLater(
-					0,
-					speak_now,
-					"Could not check for updates. Please check your internet connection.",
-				)
+				msg = f"Could not check for updates: {self._last_update_error}."
+				core.callLater(0, speak_now, msg)
 			return
-		remote_ver = release.get("version", "")
+		state_data = load_update_state()
+		state_data["last_check"] = now
+		save_update_state(state_data)
+		remote_ver = str(release.get("version") or "").strip()
+		remote_tag = str(release.get("tag_name") or remote_ver or "").strip()
+		self._last_update_remote_tag = remote_tag
+		self._last_update_error = ""
 		if not is_newer_version(remote_ver, ADDON_VERSION):
+			self._last_update_result = "up_to_date"
 			if manual:
 				core.callLater(
 					0,
 					speak_now,
-					f"WhatsApp Focus Walker is up to date (version {ADDON_VERSION}).",
+					f"You are up to date, version {ADDON_VERSION}.",
 				)
 			return
+		self._last_update_result = "update_available"
 		skipped = str(state_data.get("skipped_version") or "").strip()
 		if not manual and skipped and skipped == remote_ver:
 			return
-		core.callLater(0, self._show_update_notification, release)
+		core.callLater(0, self._show_update_notification, release, manual)
 
 	def _download_and_open_update(self, release):
 		speak_now(f"Downloading WhatsApp Focus Walker {release.get('version', '')}.")
@@ -4856,14 +5372,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 		threading.Thread(target=_worker, daemon=True).start()
 
-	def _show_update_notification(self, release):
-		if self._terminated or self._update_dialog_open:
+	def _show_update_notification(self, release, manual=False):
+		if self._terminated:
 			return
 		ver = release.get("version", "new version")
+		if self._update_dialog_open:
+			if manual:
+				speak_now(f"New version {ver} is available, you have {ADDON_VERSION}.")
+			return
 		notes = release.get("notes") or "See the GitHub release page for full release notes."
 		release_url = release.get("release_url") or GITHUB_RELEASES_PAGE
 		has_direct = bool(release.get("asset_name")) and str(release.get("download_url", "")).lower().endswith(".nvda-addon")
-		speak_now(f"Update available for WhatsApp Focus Walker: {ver}. You have {ADDON_VERSION}.")
+		speak_now(f"New version {ver} is available, you have {ADDON_VERSION}.")
 
 		if wx is None or gui is None:
 			msg = (
@@ -5033,10 +5553,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			get_setting("showAllChats"),
 			int(round(self.CACHE_TTL)),
 		))
-		lines.append("List cache: hits=%d misses=%d last_scan_ms=%.2f" % (
+		lines.append("List cache: hits=%d misses=%d last_scan_ms=%.2f max_slice_ms=%.2f" % (
 			self._cache_hits,
 			self._cache_misses,
 			self._last_lists_scan_ms,
+			self._last_lists_max_slice_ms,
+		))
+		lines.append("Update check: time=%s result=%s remote_tag=%s error=%s" % (
+			self._last_update_check_at or "never",
+			self._last_update_result or "not checked",
+			self._last_update_remote_tag or "none",
+			self._last_update_error or "none",
 		))
 		link_code = find_link_code(fg) if fg is not None else ""
 		lines.append("Phone-link code detected: %s" % bool(link_code))

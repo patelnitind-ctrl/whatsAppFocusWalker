@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>WhatsApp Focus Walker 0.9.4 - User Guide</title>
+<title>WhatsApp Focus Walker 0.9.5 - User Guide</title>
 <style>
   body { font-family: sans-serif; max-width: 840px; margin: 24px auto; padding: 0 16px; line-height: 1.6; color: #1a1a1a; }
   h1, h2, h3 { color: #1b5e20; }
@@ -14,8 +14,8 @@
 </style>
 </head>
 <body>
-<h1>WhatsApp Focus Walker 0.9.4 (All-in-One Public Beta)</h1>
-<p><strong>WhatsApp Focus Walker</strong> is a safe, fast, all-in-one NVDA add-on for Microsoft Store <strong>WhatsApp Desktop (WebView2)</strong>. It detects the chat list and message list structurally across interface languages and text directions (including Gujarati, Marathi, Hindi, English, and RTL languages such as Arabic), unwraps nested <code>DesktopChildSiteBridge</code> and <code>Section</code> containers to real <code>Row</code> / <code>DataItem</code> / <code>ListItem</code> items, refreshes the cache asynchronously so keys never block, keeps WhatsApp's native chat-list navigation and Enter key untouched, adds a full NVDA Settings panel, and includes automatic GitHub update notifications plus the phone-number login pairing code reader.</p>
+<h1>WhatsApp Focus Walker 0.9.5 (All-in-One Public Beta)</h1>
+<p><strong>WhatsApp Focus Walker</strong> is a safe, fast, all-in-one NVDA add-on for Microsoft Store <strong>WhatsApp Desktop (WebView2)</strong>. It detects the chat list and message list structurally across interface languages and text directions (including Gujarati, Marathi, Hindi, English, and RTL languages such as Arabic), unwraps nested <code>DesktopChildSiteBridge</code>, unnamed <code>Row</code>, and <code>Section</code> containers (including named children carrying sender and timestamp even with unknown role), refreshes the cache in bounded <code>~18 ms</code> slices so keys never block, keeps WhatsApp's native chat-list navigation and Enter key untouched, adds a full NVDA Settings panel, and includes reliable GitHub update checks with spoken outcomes plus the phone-number login pairing code reader.</p>
 
 <div class="note">
   <strong>Safe by Design:</strong> No Windows administrator rights, no WebView2 registry policy edits, and no JavaScript injection. Every key in Chrome, Edge, Notepad, File Explorer, and all other apps passes through completely untouched.
@@ -25,14 +25,14 @@
 <ul>
   <li><strong>NVDA:</strong> 2024.1 through 2026.3 (32-bit and 64-bit).</li>
   <li><strong>App:</strong> WhatsApp Desktop from the Microsoft Store (<code>WhatsApp.exe</code> / <code>WhatsApp.Root.exe</code> / WebView2).</li>
-  <li><strong>Install:</strong> Download <code>whatsAppFocusWalker-0.9.4.nvda-addon</code>, press <strong>Enter</strong> (or double-click), confirm installation, and restart NVDA.</li>
+  <li><strong>Install:</strong> Download <code>whatsAppFocusWalker-0.9.5.nvda-addon</code>, press <strong>Enter</strong> (or double-click), confirm installation, and restart NVDA.</li>
   <li><strong>Settings Panel (<em>NVDA Menu &gt; Preferences &gt; Settings &gt; WhatsApp Focus Walker</em>):</strong>
     <ul>
       <li><strong>When WhatsApp opens (also after opening a chat):</strong> <em>Do nothing</em> (default), <em>Focus the message edit box</em>, or <em>Open the full chat</em>.</li>
-      <li><strong>Automatically check for updates:</strong> On by default (checks GitHub daily for new releases including betas; skips versions you marked skipped).</li>
+      <li><strong>Automatically check for updates:</strong> On by default (checks GitHub daily for new releases including betas, skips drafts, picks highest version, retries once on network errors, and speaks every manual outcome).</li>
       <li><strong>Check for updates now</strong> button: matches <code>Alt + Shift + U</code> and the NVDA Tools menu entry.</li>
       <li><strong>Show all chats in the chat list:</strong> On by default (never filters, hides, or reorders chats).</li>
-      <li><strong>Cache lifetime (seconds):</strong> 5 by default (range 1&ndash;120, typed values clamped, applied immediately on save with no restart). The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired or cold, keys serve the previous entry immediately and refresh asynchronously in the background.</li>
+      <li><strong>Cache lifetime (seconds):</strong> 5 by default (range 1&ndash;120, typed values clamped, applied immediately on save with no restart). The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired or cold, keys serve the previous entry immediately and refresh in bounded background slices via <code>core.callLater</code>.</li>
     </ul>
   </li>
 </ul>
@@ -57,9 +57,9 @@
 <table>
   <thead><tr><th>Shortcut</th><th>Action</th></tr></thead>
   <tbody>
-    <tr><td><code>Alt + Shift + U</code></td><td><strong>Check for updates now:</strong> Check GitHub for a newer version immediately (also in NVDA Tools menu and Settings panel; auto-checks daily).</td></tr>
+    <tr><td><code>Alt + Shift + U</code></td><td><strong>Check for updates now:</strong> Check GitHub for a newer version immediately (also in NVDA Tools menu and Settings panel; speaks checking, up-to-date, available update, or exact network/HTTP error).</td></tr>
     <tr><td><code>F3</code> / <code>Alt + Enter</code></td><td>Expand all <em>Read more</em> sections (multilingual) and open the complete message in a <strong>Browse Mode reading window</strong>.</td></tr>
-    <tr><td><code>Ctrl + R</code></td><td>Expand all <em>Read more</em> sections (multilingual) and <strong>speak the complete message aloud</strong> directly.</td></tr>
+    <tr><td><code>Ctrl + R</code></td><td>Expand all <em>Read more</em> sections (re-found by element key, retried up to 3&times;) and <strong>speak the complete message aloud</strong> directly (falls back to shown text if expansion fails).</td></tr>
     <tr><td><code>F2</code> / <code>Alt + D</code></td><td>Jump directly to the message input box.</td></tr>
     <tr><td><code>F12</code></td><td><strong>Phone-number login code reader:</strong> Reads the 8-character WhatsApp <em>Link with phone number</em> code clearly character-by-character and copies it to the clipboard. Also mentioned by <code>F1</code> on the login screen.</td></tr>
     <tr><td><code>Alt + 3</code></td><td>Jump to the <strong>first unread message</strong> in the open chat.</td></tr>
@@ -71,20 +71,20 @@
     <tr><td><code>Alt + Shift + X</code></td><td>Open the <strong>last spoken message</strong> in a Browse Mode reading window for character/word review.</td></tr>
     <tr><td><code>Alt + M</code></td><td>Safely focus the <strong>Voice Message / Microphone record</strong> button (press Enter to start recording).</td></tr>
     <tr><td><code>Alt + 0</code></td><td>Close an open audio/video player or dismiss a promo banner.</td></tr>
-    <tr><td><code>Alt + Shift + C</code> / <code>Alt + Shift + V</code></td><td>Safely focus <strong>Voice Call</strong> / <strong>Video Call</strong> button (press Enter to call — avoids accidental dialing).</td></tr>
+    <tr><td><code>Alt + Shift + C</code> / <code>Alt + Shift + V</code></td><td>Safely focus <strong>Voice Call</strong> / <strong>Video Call</strong> button (press Enter to call &mdash; avoids accidental dialing).</td></tr>
     <tr><td><code>Alt + Shift + 1</code>..<code>6</code></td><td>Jump to <strong>Chats (1)</strong>, <strong>Status / Updates (2)</strong>, <strong>Communities (3)</strong>, <strong>Channels (4)</strong>, <strong>Calls (5)</strong>, <strong>Meta AI (6)</strong>.</td></tr>
     <tr><td><code>NVDA + Shift + Space</code> / <code>F5</code> / <code>Alt + B</code></td><td>Toggle NVDA <strong>Browse Mode</strong> inside WhatsApp.</td></tr>
     <tr><td><code>F1</code></td><td>Announce where you are (window, section, chat, message part, or visible link code).</td></tr>
     <tr><td><code>F6</code> / <code>Alt + 1</code></td><td>Return to chat list (verifies focus landed, retries once).</td></tr>
     <tr><td><code>F7</code> / <code>F8</code> (<code>Alt + 2</code>)</td><td>Previous / next message part or message.</td></tr>
-    <tr><td><code>F9</code></td><td>Activate currently focused part.</td></tr>
+    <tr><td><code>F9</code></td><td>Activate currently focused part (for voice messages, verifies playback state change and clicks the control on screen before saying <em>Playing</em>).</td></tr>
     <tr><td><code>F10</code></td><td>Download message file and copy the <strong>actual file</strong> (<code>CF_HDROP</code>) to clipboard (<code>Ctrl + V</code> to paste).</td></tr>
     <tr><td><code>Ctrl + C</code></td><td>Copy current message text (outside edit box with no selection).</td></tr>
     <tr><td><code>Ctrl + Shift + Enter</code></td><td>Reactions picker (alias for <code>Ctrl + Space</code>).</td></tr>
     <tr><td><code>Ctrl + Shift + S</code></td><td>Select / Unselect message (alias for <code>Shift + Space</code>).</td></tr>
     <tr><td><code>Ctrl + Shift + H</code></td><td>Toggle silencing repetitive WhatsApp usage hints.</td></tr>
     <tr><td><code>Ctrl + F1</code> / <code>Alt + Shift + H</code></td><td>Open built-in Quick Help window.</td></tr>
-    <tr><td><code>F11</code></td><td>Write diagnostic dump to <code>Documents\whatsapp-focus-dump.txt</code> (logs key/scan timings, cache stats, settings, and auto-redacts live pairing codes).</td></tr>
+    <tr><td><code>F11</code></td><td>Write diagnostic dump to <code>Documents\whatsapp-focus-dump.txt</code> (logs key/scan timings, max slice duration, update check status, cache stats, settings, and auto-redacts live pairing codes).</td></tr>
   </tbody>
 </table>
 

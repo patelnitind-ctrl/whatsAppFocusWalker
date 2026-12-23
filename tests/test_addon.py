@@ -744,11 +744,13 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.4", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.5", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
 				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
 				self.assertIn("List cache:", text)
+				self.assertIn("max_slice_ms=", text)
+				self.assertIn("Update check:", text)
 				self.assertIn("== Key & scan timings (ms) ==", text)
 				self.assertIn("arrowDown", text)
 				self.assertLess(text.find("arrowDown"), text.find("lists_scan"))
@@ -1667,6 +1669,293 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		lines = [l for l in dump[sec_start:sec_end].splitlines() if "arrow" in l or "lists_scan" in l or "smartTab" in l]
 		self.assertTrue(any("lists_scan" in l and "cache_hit=False" in l for l in lines))
 		self.assertIn("lists_scan", lines[-1])
+
+	def test_v095_update_check_drafts_highest_tag_fallback_errors_and_dump(self):
+		self.assertFalse(mod.is_newer_version("v0.9.4-beta", "0.9.4"))
+		self.assertTrue(mod.is_newer_version("v0.9.5-beta", "0.9.4"))
+		self.assertTrue(mod.is_newer_version("v0.9.6-beta", "0.9.5"))
+
+		# Top draft + unsorted tags: must skip draft and pick highest parsed tag.
+		payload = [
+			{"tag_name": "v9.9.9-beta", "draft": True, "prerelease": True, "assets": []},
+			{"tag_name": "v0.9.4-beta", "draft": False, "prerelease": True, "assets": []},
+			{
+				"tag_name": "v0.9.6-beta",
+				"draft": False,
+				"prerelease": True,
+				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.6-beta",
+				"assets": [{
+					"name": "whatsAppFocusWalker-0.9.6.nvda-addon",
+					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.6-beta/whatsAppFocusWalker-0.9.6.nvda-addon",
+				}],
+			},
+		]
+		rel = mod.parse_release_payload(payload)
+		self.assertIsNotNone(rel)
+		self.assertEqual(rel["version"], "v0.9.6-beta")
+
+		# Detailed fetch retries once on network error, falls back to /latest, and reports errors cleanly.
+		orig_fetch_json = mod._fetch_release_json
+		calls = []
+		try:
+			def _flaky(url, timeout=8):
+				calls.append(url)
+				if len(calls) < 3:
+					raise mod.urllib.error.URLError("offline")
+				return rel, ""
+
+			mod._fetch_release_json = _flaky
+			got, err = mod.fetch_latest_release_detailed(retry_delay=0.0)
+			self.assertEqual(got["version"], "v0.9.6-beta")
+			self.assertEqual(err, "")
+			self.assertEqual(calls[0], mod.GITHUB_RELEASES_API)
+			self.assertEqual(calls[2], mod.GITHUB_LATEST_RELEASE_API)
+
+			def _http_err(url, timeout=8):
+				raise mod.urllib.error.HTTPError(url, 503, "Unavailable", {}, None)
+
+			mod._fetch_release_json = _http_err
+			got2, err2 = mod.fetch_latest_release_detailed(retry_delay=0.0)
+			self.assertIsNone(got2)
+			self.assertEqual(err2, "HTTP 503")
+		finally:
+			mod._fetch_release_json = orig_fetch_json
+
+		# Worker check: failure must NOT update last_check; up-to-date and open-dialog must still speak.
+		with tempfile.TemporaryDirectory() as tmp:
+			orig_state_path = mod._update_state_path
+			orig_fetch_det = mod.fetch_latest_release_detailed
+			state_file = os.path.join(tmp, "state.json")
+			try:
+				mod._update_state_path = lambda: state_file
+				mod.save_update_state({"last_check": 12345.0, "skipped_version": ""})
+
+				# Error case
+				mod.fetch_latest_release_detailed = lambda *a, **kw: (None, "HTTP 403")
+				state["messages"].clear()
+				state["call_later"].clear()
+				self.plugin._update_worker(manual=True)
+				while state["call_later"]:
+					_d, fn, args, kw = state["call_later"].pop(0)
+					fn(*args, **kw)
+				self.assertEqual(mod.load_update_state()["last_check"], 12345.0)
+				self.assertTrue(any("Could not check for updates: HTTP 403" in m for m in state["messages"]))
+				self.assertEqual(self.plugin._last_update_result, "error")
+				self.assertEqual(self.plugin._last_update_error, "HTTP 403")
+
+				# Up to date case
+				mod.fetch_latest_release_detailed = lambda *a, **kw: ({"version": mod.ADDON_VERSION, "tag_name": f"v{mod.ADDON_VERSION}-beta"}, "")
+				state["messages"].clear()
+				self.plugin._update_worker(manual=True)
+				while state["call_later"]:
+					_d, fn, args, kw = state["call_later"].pop(0)
+					fn(*args, **kw)
+				self.assertGreater(mod.load_update_state()["last_check"], 12345.0)
+				self.assertTrue(any(f"You are up to date, version {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertEqual(self.plugin._last_update_result, "up_to_date")
+
+				# Update available even when dialog is already open
+				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel, "")
+				state["messages"].clear()
+				self.plugin._update_dialog_open = True
+				self.plugin._update_worker(manual=True)
+				while state["call_later"]:
+					_d, fn, args, kw = state["call_later"].pop(0)
+					fn(*args, **kw)
+				self.plugin._update_dialog_open = False
+				self.assertTrue(any(f"New version v0.9.6-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.6-beta")
+			finally:
+				mod._update_state_path = orig_state_path
+				mod.fetch_latest_release_detailed = orig_fetch_det
+
+	def test_f9_voice_playback_verification_and_screen_click_fallback(self):
+		# 1. Play button ignores doAction(), then starts playback when clicked on screen -> says Playing.
+		msg = FakeObj(FakeRole.LISTITEM, "Rahul: Voice message 0:15, 10:10 AM", app="whatsapp.root")
+		play_btn = msg.add_child(FakeObj(FakeRole.BUTTON, "Play", app="whatsapp.root", location=(420, 300, 460, 340)))
+		slider = msg.add_child(FakeObj(FakeRole.SLIDER, "Seek", value="0:00", app="whatsapp.root", location=(470, 310, 620, 330)))
+
+		clicks = []
+		def _on_click():
+			clicks.append("clicked")
+			play_btn.name = "Pause"
+			slider.value = "0:01"
+
+		play_btn.click = _on_click
+		self.plugin._container = msg
+		state["messages"].clear()
+		state["call_later"].clear()
+		self.plugin._activate_obj(play_btn)
+		# Never announces Activated or Playing prematurely right after doAction()!
+		self.assertEqual(state["messages"], [])
+		self.assertEqual(len(state["call_later"]), 1)
+
+		# 0.4s check (no change) -> schedules 1.2s check -> still no change -> clicks screen -> 3rd check -> Playing!
+		while state["call_later"]:
+			_d, fn, args, kw = state["call_later"].pop(0)
+			fn(*args, **kw)
+		self.assertEqual(clicks, ["clicked"])
+		self.assertEqual(state["messages"], ["Playing."])
+
+		# 2. If neither doAction() nor screen click starts playback, report helpful fallback error.
+		play_btn2 = FakeObj(FakeRole.BUTTON, "Play", app="whatsapp.root", location=(420, 300, 460, 340))
+		state["messages"].clear()
+		state["call_later"].clear()
+		self.plugin._container = None
+		self.plugin._activate_obj(play_btn2)
+		while state["call_later"]:
+			_d, fn, args, kw = state["call_later"].pop(0)
+			fn(*args, **kw)
+		self.assertEqual(
+			state["messages"],
+			["Could not start playback. Press Enter on Play, or open the message menu and choose Play."],
+		)
+
+		# 3. Download controls keep their immediate "Activated ..." wording untouched.
+		dl_btn = FakeObj(FakeRole.BUTTON, "Download", app="whatsapp.root")
+		state["messages"].clear()
+		self.plugin._activate_obj(dl_btn)
+		self.assertEqual(state["messages"], ["Activated Download."])
+
+	def test_ctrl_r_read_more_key_lookup_retries_and_fallback(self):
+		# Message shifts position in msg_list while Read more is clicked, succeeds on 2nd retry!
+		m_extra = FakeObj(FakeRole.ROW, "Rahul: Earlier text, 10:09 AM", app="whatsapp.root")
+		m_target = FakeObj(
+			FakeRole.ROW, "Rahul: Short preview... 10:12 AM",
+			app="whatsapp.root", location=(370, 200, 950, 260),
+		)
+		more_btn = FakeObj(FakeRole.BUTTON, "Read more", app="whatsapp.root")
+		expand_calls = [0]
+
+		def _expand_on_second():
+			expand_calls[0] += 1
+			if expand_calls[0] >= 2:
+				m_target.name = "Rahul: Short preview... plus full expanded paragraph here, 10:12 AM"
+				m_target.children.remove(more_btn)
+				# Shift list index by inserting m_extra ahead of m_target!
+				if m_extra not in self.tree.msg_list.children:
+					self.tree.msg_list.children.insert(0, m_extra)
+					m_extra.parent = self.tree.msg_list
+					self.plugin._invalidate_cache()
+
+		more_btn.doAction = _expand_on_second
+		m_target.add_child(more_btn)
+		self.tree.msg_list.children = [m_target]
+		m_target.parent = self.tree.msg_list
+		self.plugin._invalidate_cache()
+
+		state["fg"] = self.tree.fg
+		state["focus"] = m_target
+		state["messages"].clear()
+		state["call_later"].clear()
+		self.plugin.script_speakCompleteMessage(FakeGesture("kb:control+r"))
+		while state["call_later"]:
+			_d, fn, args, kw = state["call_later"].pop(0)
+			fn(*args, **kw)
+		self.assertEqual(expand_calls[0], 2)
+		self.assertEqual(len(state["messages"]), 1)
+		self.assertIn("plus full expanded paragraph here", state["messages"][0])
+
+		# If Read more fails 3x to expand, speak initial shown text + failure notice.
+		m_stubborn = FakeObj(
+			FakeRole.ROW, "Rahul: Shown preview line, 10:13 AM",
+			app="whatsapp.root", location=(370, 270, 950, 320),
+		)
+		m_stubborn.add_child(FakeObj(FakeRole.BUTTON, "Read more", app="whatsapp.root"))
+		self.tree.msg_list.children = [m_stubborn]
+		m_stubborn.parent = self.tree.msg_list
+		self.plugin._invalidate_cache()
+		state["focus"] = m_stubborn
+		state["messages"].clear()
+		state["call_later"].clear()
+		self.plugin.script_speakCompleteMessage(FakeGesture("kb:control+r"))
+		while state["call_later"]:
+			_d, fn, args, kw = state["call_later"].pop(0)
+			fn(*args, **kw)
+		self.assertEqual(len(state["messages"]), 1)
+		self.assertIn("Shown preview line", state["messages"][0])
+		self.assertIn("Could not expand. Reading what is shown.", state["messages"][0])
+
+	def test_unnamed_row_section_and_unknown_child_detection_plus_f10(self):
+		# Unnamed ROW wrapping a focused SECTION and unknown-role named children + outgoing LTR msg on right.
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		fg.windowHandle = 9100
+		chats = fg.add_child(FakeObj(FakeRole.TABLE, "", app="whatsapp.root", location=(0, 50, 360, 795)))
+		c_row = chats.add_child(FakeObj(FakeRole.ROW, "", app="whatsapp.root", location=(0, 60, 350, 120)))
+		c_sec = c_row.add_child(FakeObj(FakeRole.SECTION, "", app="whatsapp.root"))
+		c_unk = c_sec.add_child(FakeObj(0, "Nitin, See you tomorrow, 10:05 AM", app="whatsapp.root"))
+		c_row2 = chats.add_child(FakeObj(FakeRole.ROW, "", app="whatsapp.root", location=(0, 125, 350, 185)))
+		c_row2.add_child(FakeObj(0, "Priya, Sounds good, 09:40 AM", app="whatsapp.root"))
+
+		main = fg.add_child(FakeObj(FakeRole.GROUPING, "", app="whatsapp.root", location=(360, 0, 1200, 800)))
+		main.add_child(FakeObj(FakeRole.HEADER, "Nitin", app="whatsapp.root", location=(360, 0, 1200, 60)))
+		msgs = main.add_child(FakeObj(FakeRole.LIST, "", app="whatsapp.root", location=(360, 65, 1200, 720)))
+		# Outgoing message sitting on right side (> 55% x) inside an unnamed ROW + SECTION!
+		m_row = msgs.add_child(FakeObj(FakeRole.ROW, "", app="whatsapp.root", location=(760, 120, 1180, 190)))
+		m_sec = m_row.add_child(FakeObj(FakeRole.SECTION, "", app="whatsapp.root", location=(760, 120, 1180, 190)))
+		m_sec.add_child(FakeObj(0, "You: invoice.pdf, 10:15 AM", app="whatsapp.root"))
+		m_menu = m_row.add_child(FakeObj(FakeRole.BUTTON, "Menu", app="whatsapp.root"))
+		main.add_child(FakeObj(FakeRole.EDITABLETEXT, "", app="whatsapp.root", location=(370, 730, 1180, 790)))
+
+		(m_node, _), (chat_node, _) = mod.classify_lists(fg, focus=m_sec)
+		self.assertIs(chat_node, chats)
+		self.assertIs(m_node, msgs)
+		self.assertIs(mod.find_chat_row_for(fg, c_unk, (m_node, msgs.children), (chat_node, chats.children)), c_row)
+		# Even with cold lists, outgoing LTR message SECTION must NOT be misclassified as chat row!
+		self.assertIsNone(mod.find_chat_row_for(fg, m_sec, (None, []), (None, [])))
+		self.assertIs(mod.find_message_container(m_sec), m_row)
+
+		# Unknown-role child with sender + time (no ROW ancestor) is accepted as message container.
+		orphan_wrap = FakeObj(FakeRole.SECTION, "", app="whatsapp.root")
+		orphan_unk = orphan_wrap.add_child(FakeObj(0, "Anita: Meeting notes, 11:30 AM", app="whatsapp.root"))
+		self.assertIs(mod.find_message_container(orphan_wrap), orphan_unk)
+
+		# F10 on focused m_sec with cold cache must trigger the message menu instead of refusing.
+		state["fg"] = fg
+		state["focus"] = m_sec
+		state["messages"].clear()
+		self.plugin._invalidate_cache()
+		self.plugin.script_copyFile(FakeGesture("kb:f10"))
+		self.assertNotIn("Move to a message first", " ".join(state["messages"]))
+		self.assertEqual(m_menu.action_count, 1)
+
+	def test_sliced_list_scan_keeps_slices_bounded_and_serves_cached_lists(self):
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		fg.windowHandle = 9200
+		# Add 35 wrapper panels ahead of chats + messages to force multiple slices when slice_node_limit=8.
+		for _ in range(35):
+			fg.add_child(FakeObj(FakeRole.GROUPING, "", app="whatsapp.root"))
+		chats = fg.add_child(FakeObj(FakeRole.TABLE, "", app="whatsapp.root", location=(0, 50, 360, 795)))
+		for i in range(220):
+			chats.add_child(FakeObj(FakeRole.ROW, f"Chat {i:03d}, preview, 10:15 AM", desc="Read", app="whatsapp.root", location=(0, 50 + i * 60, 350, 110 + i * 60)))
+		main = fg.add_child(FakeObj(FakeRole.GROUPING, "", app="whatsapp.root", location=(360, 0, 1200, 800)))
+		main.add_child(FakeObj(FakeRole.HEADER, "Chat 000", app="whatsapp.root", location=(360, 0, 1200, 60)))
+		msgs = main.add_child(FakeObj(FakeRole.LIST, "", app="whatsapp.root", location=(360, 65, 1200, 720)))
+		msgs.add_child(FakeObj(FakeRole.ROW, "Chat 000: Hello there, 10:16 AM", app="whatsapp.root", location=(370, 100, 900, 160)))
+		main.add_child(FakeObj(FakeRole.EDITABLETEXT, "", app="whatsapp.root", location=(370, 730, 1180, 790)))
+
+		state["fg"] = fg
+		state["focus"] = chats.children[0]
+		self.plugin._whatsapp_window()
+		state["call_later"].clear()
+		self.plugin._invalidate_cache()
+		win_key = self.plugin._win_key(fg)
+		self.plugin._refresh_pending.add(win_key)
+		self.plugin._refresh_lists_async(
+			fg, win_key, self.plugin._refresh_token, slice_budget_ms=0.0, slice_node_limit=8,
+		)
+		# Multi-slice: should yield after first ~8 nodes and schedule continuation!
+		self.assertGreaterEqual(len(state["call_later"]), 1)
+		self.assertIn(win_key, self.plugin._refresh_pending)
+		slice_count = 1
+		while state["call_later"]:
+			_d, fn, args, kw = state["call_later"].pop(0)
+			fn(*args, **kw)
+			slice_count += 1
+		self.assertGreaterEqual(slice_count, 3)
+		self.assertNotIn(win_key, self.plugin._refresh_pending)
+		self.assertIn(win_key, self.plugin._lists_cache)
+		self.assertLess(self.plugin._last_lists_max_slice_ms, 50.0)
 
 
 if __name__ == "__main__":
