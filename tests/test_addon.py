@@ -673,8 +673,10 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		with tempfile.TemporaryDirectory() as tmp:
 			old_temp = os.environ.get("TEMP")
 			old_home = os.environ.get("HOME")
+			old_userprofile = os.environ.get("USERPROFILE")
 			os.environ["TEMP"] = tmp
 			os.environ["HOME"] = tmp
+			os.environ["USERPROFILE"] = tmp
 			try:
 				self.plugin.script_dump(FakeGesture("kb:f11"))
 				dump_path = os.path.join(tmp, "whatsapp-focus-dump.txt")
@@ -684,12 +686,11 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertIn("WhatsApp Focus Walker 0.6.0", text)
 				self.assertIn("whatsapp.root", text)
 			finally:
-				if old_temp is not None:
-					os.environ["TEMP"] = old_temp
-				else:
-					os.environ.pop("TEMP", None)
-				if old_home is not None:
-					os.environ["HOME"] = old_home
+				for k, v in (("TEMP", old_temp), ("HOME", old_home), ("USERPROFILE", old_userprofile)):
+					if v is not None:
+						os.environ[k] = v
+					else:
+						os.environ.pop(k, None)
 
 
 if __name__ == "__main__":
