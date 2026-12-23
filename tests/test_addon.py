@@ -744,7 +744,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.5", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.6", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
 				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
@@ -1680,19 +1680,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			{"tag_name": "v9.9.9-beta", "draft": True, "prerelease": True, "assets": []},
 			{"tag_name": "v0.9.4-beta", "draft": False, "prerelease": True, "assets": []},
 			{
-				"tag_name": "v0.9.6-beta",
+				"tag_name": "v0.9.7-beta",
 				"draft": False,
 				"prerelease": True,
-				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.6-beta",
+				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.7-beta",
 				"assets": [{
-					"name": "whatsAppFocusWalker-0.9.6.nvda-addon",
-					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.6-beta/whatsAppFocusWalker-0.9.6.nvda-addon",
+					"name": "whatsAppFocusWalker-0.9.7.nvda-addon",
+					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.7-beta/whatsAppFocusWalker-0.9.7.nvda-addon",
 				}],
 			},
 		]
 		rel = mod.parse_release_payload(payload)
 		self.assertIsNotNone(rel)
-		self.assertEqual(rel["version"], "v0.9.6-beta")
+		self.assertEqual(rel["version"], "v0.9.7-beta")
 
 		# Detailed fetch retries once on network error, falls back to /latest, and reports errors cleanly.
 		orig_fetch_json = mod._fetch_release_json
@@ -1706,7 +1706,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 
 			mod._fetch_release_json = _flaky
 			got, err = mod.fetch_latest_release_detailed(retry_delay=0.0)
-			self.assertEqual(got["version"], "v0.9.6-beta")
+			self.assertEqual(got["version"], "v0.9.7-beta")
 			self.assertEqual(err, "")
 			self.assertEqual(calls[0], mod.GITHUB_RELEASES_API)
 			self.assertEqual(calls[2], mod.GITHUB_LATEST_RELEASE_API)
@@ -1763,8 +1763,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.plugin._update_dialog_open = False
-				self.assertTrue(any(f"New version v0.9.6-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
-				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.6-beta")
+				self.assertTrue(any(f"New version v0.9.7-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.7-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -1956,6 +1956,18 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertNotIn(win_key, self.plugin._refresh_pending)
 		self.assertIn(win_key, self.plugin._lists_cache)
 		self.assertLess(self.plugin._last_lists_max_slice_ms, 50.0)
+
+	def test_playback_snapshot_detects_slider_value_change(self):
+		message_row = FakeObj(FakeRole.LISTITEM, "Rahul: Voice message, 10:15 AM", app="whatsapp.root")
+		play_button = message_row.add_child(FakeObj(FakeRole.BUTTON, "Play", app="whatsapp.root"))
+		slider = message_row.add_child(FakeObj(FakeRole.SLIDER, "Seek", value="0:00", app="whatsapp.root"))
+
+		before = self.plugin._playback_snapshot(play_button, message_row)
+		slider.value = "0:03"
+		after = self.plugin._playback_snapshot(play_button, message_row)
+
+		self.assertNotEqual(before, after)
+		self.assertIn("0:03", repr(after))
 
 
 if __name__ == "__main__":

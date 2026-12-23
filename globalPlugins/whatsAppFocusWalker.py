@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WhatsApp Focus Walker 0.9.5 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.6 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -81,7 +81,7 @@ except Exception:  # pragma: no cover
 	wx = None
 
 CATEGORY = "WhatsApp Focus Walker"
-ADDON_VERSION = "0.9.5"
+ADDON_VERSION = "0.9.6"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -349,7 +349,7 @@ _USAGE_HINT_PATTERNS = (
 
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
-HELP_TEXT = """WhatsApp Focus Walker 0.9.5 - Quick Help Guide
+HELP_TEXT = """WhatsApp Focus Walker 0.9.6 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -4168,7 +4168,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			name_val = _name(obj)
 			desc_val = _desc(obj)
-			val_str = _val(obj)
+			val_str = _value(obj)
 		except Exception:
 			pass
 		scope = container
@@ -4181,13 +4181,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		play_controls = []
 		if scope is not None:
 			try:
-				for node in iter_descendants(scope, max_depth=4, cap=50):
+				for node, _depth in iter_descendants(scope, max_depth=4, cap=50):
 					if role_is(node, "SLIDER"):
-						sliders.append((_name(node), _val(node)))
+						sliders.append((_name(node), _value(node)))
 					elif role_is(node, "BUTTON", "TOGGLEBUTTON"):
 						txt = (_name(node) + " " + _desc(node)).lower()
 						if "play or pause" in txt or any(w in txt for w in PLAY_WORDS):
-							play_controls.append((_name(node), _desc(node), _val(node)))
+							play_controls.append((_name(node), _desc(node), _value(node)))
 			except Exception:
 				pass
 		return (name_val, desc_val, val_str, bool(sliders), tuple(sliders[:2]), tuple(play_controls[:4]))
