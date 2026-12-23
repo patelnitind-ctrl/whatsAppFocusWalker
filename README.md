@@ -2,15 +2,16 @@
 
 **WhatsApp Focus Walker** is a safe, all-in-one NVDA add-on for the Microsoft Store **WhatsApp Desktop (WebView2)** app. Navigate simply like a website using **Arrow keys, Tab, Enter, Space, Escape, and three easy Space combinations** — combining a **phone-number login pairing code reader** with the best pure-NVDA features from **WhatsAppNG (WhatsApp Desktop accessibility enhancements)**, **WhatsApp Desktop Enhancer**, and **WhatsApp Companion**.
 
-> **Status: Public Beta (`v0.8.0-beta`)** — Automated checks pass on real Windows (`x86` Python 3.11 and `x64` Python 3.13). Share testing feedback in **[GitHub Issues](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)**!
+> **Status: Public Beta (`v0.9.0-beta`)** — Automated checks pass on real Windows (`x86` Python 3.11 and `x64` Python 3.13). Share testing feedback in **[GitHub Issues](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)**!
 
 ---
 
 ## Download & Install
 
-1. Go to **[Releases](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases)** and download **`whatsAppFocusWalker-0.8.0.nvda-addon`** (no GitHub login required).
+1. Go to **[Releases](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases)** and download **`whatsAppFocusWalker-0.9.0.nvda-addon`** (no GitHub login required).
 2. Press **Enter** (or double-click) the file in Windows File Explorer.
 3. Confirm installation and restart NVDA when prompted.
+4. **Automatic Updates:** Once installed, WhatsApp Focus Walker automatically checks GitHub once a day for new releases (including public betas) and notifies you with a one-click **Download & Install** dialog. You can also check anytime with **`Alt + Shift + U`** or **NVDA Menu > Tools > Check for WhatsApp Focus Walker updates**.
 
 **Requirements:** NVDA `2024.1`–`2026.3` (32-bit and 64-bit) and Microsoft Store WhatsApp Desktop (`WhatsApp.exe` / `WhatsApp.Root.exe` / WebView2).
 
@@ -21,11 +22,11 @@
 | Key | In Chat List | Inside a Chat (Messages) |
 |---|---|---|
 | **Down / Up Arrow** | Next / previous chat | Step through message text, timestamp/status, Play/Pause, Download, seek slider (with position), menu button, checkbox, then next / previous message |
-| **Right Arrow** | Jump into open chat messages | Move to next part *(on sliders: seek forward normally)* |
+| **Right Arrow** | **Open/enter the selected chat** and land on the **first unread message** (or latest message) — *never focuses "Open context menu"* | Move to next part *(on sliders: seek forward normally)* |
 | **Left Arrow** | Normal | Previous part; on part 1, return to chat list *(on sliders: seek backward normally)* |
 | **Tab / Shift + Tab** | Chat List → Messages | Messages ↔ Message Input Box *(normal inside menus, dialogs, settings, and edit boxes)* |
-| **Enter / Space** | Enter opens the selected chat | Activate focused control (Play, Download, Read more, link, button). On plain message text, expands **all** *Read more* sections and opens the full message in a Browse Mode reading window |
-| **Insert + Space** (`NVDA+Space`) | Chat context menu / More options | Message context menu / More options (Reply, Forward, Star, Delete, Download, etc.) |
+| **Enter / Space** | Enter opens the selected chat and jumps straight to the **first unread message** (or latest message) | Activate focused control (Play, Download, Read more, link, button). On plain message text, expands **all** *Read more* sections and opens the full message in a Browse Mode reading window |
+| **Applications key / Shift + F10 / Insert + Space** (`NVDA+Space`) | Chat context menu / More options | Message context menu / More options (Reply, Forward, Star, Delete, Download, etc.). *Shift+Enter also opens message menu; Applications/Shift+F10 stays normal in edit boxes* |
 | **Ctrl + Space** | Normal | Open **Reactions** emoji picker |
 | **Shift + Space** | Normal | **Select / Unselect** message (toggles checkbox directly, or opens menu → *Select*, skipping *Select all*) |
 | **Escape** | Normal | Close menus/dialogs/reading windows; from messages, return to chat list |
@@ -36,6 +37,7 @@
 
 | Shortcut | Action |
 |---|---|
+| `Alt + Shift + U` | **Check for updates now** (also in **NVDA Menu > Tools > Check for WhatsApp Focus Walker updates**; auto-checks daily) |
 | `F12` | **Phone-number login code reader:** Reads the 8-character *Link with phone number* pairing code character-by-character and copies it to the clipboard (also mentioned by `F1` on the login screen) |
 | `Alt + 3` | Jump to the **first unread message** in the open chat *(from WhatsApp Companion)* |
 | `Alt + U` | Jump to the **next unread chat** in the chat list |

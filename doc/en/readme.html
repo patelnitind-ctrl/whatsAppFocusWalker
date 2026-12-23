@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>WhatsApp Focus Walker 0.8.0 - User Guide</title>
+<title>WhatsApp Focus Walker 0.9.0 - User Guide</title>
 <style>
   body { font-family: sans-serif; max-width: 840px; margin: 24px auto; padding: 0 16px; line-height: 1.6; color: #1a1a1a; }
   h1, h2, h3 { color: #1b5e20; }
@@ -14,18 +14,19 @@
 </style>
 </head>
 <body>
-<h1>WhatsApp Focus Walker 0.8.0 (All-in-One Public Beta)</h1>
-<p><strong>WhatsApp Focus Walker</strong> is a safe, all-in-one NVDA add-on for Microsoft Store <strong>WhatsApp Desktop (WebView2)</strong>. It combines simple website-like Arrow/Tab/Enter/Space navigation with a <strong>phone-number login pairing code reader</strong> and the best pure-NVDA features from <em>WhatsAppNG (WhatsApp Desktop accessibility enhancements)</em>, <em>WhatsApp Desktop Enhancer</em>, and <em>WhatsApp Companion</em>.</p>
+<h1>WhatsApp Focus Walker 0.9.0 (All-in-One Public Beta)</h1>
+<p><strong>WhatsApp Focus Walker</strong> is a safe, all-in-one NVDA add-on for Microsoft Store <strong>WhatsApp Desktop (WebView2)</strong>. It combines simple website-like Arrow/Tab/Enter/Space navigation with a <strong>phone-number login pairing code reader</strong>, <strong>automatic update notifications</strong>, and the best pure-NVDA features from <em>WhatsAppNG (WhatsApp Desktop accessibility enhancements)</em>, <em>WhatsApp Desktop Enhancer</em>, and <em>WhatsApp Companion</em>.</p>
 
 <div class="note">
   <strong>Safe by Design:</strong> No Windows administrator rights, no WebView2 registry policy edits, and no JavaScript injection. Every key in Chrome, Edge, Notepad, File Explorer, and all other apps passes through completely untouched.
 </div>
 
-<h2>1. Requirements &amp; Installation</h2>
+<h2>1. Requirements, Installation &amp; Updates</h2>
 <ul>
   <li><strong>NVDA:</strong> 2024.1 through 2026.3 (32-bit and 64-bit).</li>
   <li><strong>App:</strong> WhatsApp Desktop from the Microsoft Store (<code>WhatsApp.exe</code> / <code>WhatsApp.Root.exe</code> / WebView2).</li>
-  <li><strong>Install:</strong> Download <code>whatsAppFocusWalker-0.8.0.nvda-addon</code>, press <strong>Enter</strong> (or double-click), confirm installation, and restart NVDA.</li>
+  <li><strong>Install:</strong> Download <code>whatsAppFocusWalker-0.9.0.nvda-addon</code>, press <strong>Enter</strong> (or double-click), confirm installation, and restart NVDA.</li>
+  <li><strong>Automatic Updates:</strong> Checks GitHub once a day in the background and notifies you whenever a newer release (including public betas) is available, with one-click <strong>Download &amp; Install</strong>. Check manually anytime with <code>Alt + Shift + U</code> or <em>NVDA Menu &gt; Tools &gt; Check for WhatsApp Focus Walker updates</em>.</li>
 </ul>
 
 <h2>2. Simple Everyday Navigation (No Shortcuts Needed)</h2>
@@ -33,11 +34,11 @@
   <thead><tr><th>Key</th><th>What It Does</th></tr></thead>
   <tbody>
     <tr><td><strong>Down / Up Arrow</strong></td><td><strong>Chat list:</strong> next / previous chat.<br><strong>Inside a chat:</strong> step through message text, timestamp/status, Play/Pause, Download, seek slider (with position), menu button, checkbox, then next / previous message.</td></tr>
-    <tr><td><strong>Right Arrow</strong></td><td><strong>Chat list:</strong> jump into open chat messages.<br><strong>Inside a message:</strong> move to next part.<br><strong>Slider:</strong> seek forward normally.</td></tr>
+    <tr><td><strong>Right Arrow</strong></td><td><strong>Chat list:</strong> open/enter the selected chat and land on the <strong>first unread message</strong> (or latest message) instead of focusing <em>Open context menu</em>.<br><strong>Inside a message:</strong> move to next part.<br><strong>Slider:</strong> seek forward normally.</td></tr>
     <tr><td><strong>Left Arrow</strong></td><td><strong>Inside a message:</strong> previous part; on part 1, return to chat list.<br><strong>Slider:</strong> seek backward normally.</td></tr>
     <tr><td><strong>Tab / Shift + Tab</strong></td><td>Move smoothly between <strong>Chat List &harr; Messages &harr; Message Input Box</strong>. Normal behavior inside menus, dialogs, settings, and edit boxes.</td></tr>
-    <tr><td><strong>Enter / Space</strong></td><td><strong>Chat list:</strong> Enter opens the chat.<br><strong>Control (Play, Download, Read more, link):</strong> activates it.<br><strong>Plain message text:</strong> expands all <em>Read more</em> sections automatically and opens the full message in a Browse Mode reading window.<br><strong>Message box:</strong> normal Enter (send) and Space.</td></tr>
-    <tr><td><strong>Insert + Space</strong> (<code>NVDA + Space</code>)</td><td>Open <strong>Context Menu / More Options</strong> for the current message or chat (Reply, Forward, Star, Delete, Download, Mute, Pin, Archive, etc.). <em>Shift + Enter</em> also opens the message menu and stays a newline in the message box.</td></tr>
+    <tr><td><strong>Enter / Space</strong></td><td><strong>Chat list:</strong> Enter opens the selected chat and automatically lands on the <strong>first unread message</strong> (or latest message).<br><strong>Control (Play, Download, Read more, link):</strong> activates it.<br><strong>Plain message text:</strong> expands all <em>Read more</em> sections automatically and opens the full message in a Browse Mode reading window.<br><strong>Message box:</strong> normal Enter (send) and Space.</td></tr>
+    <tr><td><strong>Applications key / Shift + F10 / Insert + Space</strong> (<code>NVDA + Space</code>)</td><td>Open <strong>Context Menu / More Options</strong> for the current message or chat (Reply, Forward, Star, Delete, Download, Mute, Pin, Archive, etc.). <em>Shift + Enter</em> also opens the message menu and stays a newline in the message box; Applications/Shift+F10 stays normal inside edit boxes.</td></tr>
     <tr><td><strong>Ctrl + Space</strong></td><td>Open the <strong>Reactions</strong> emoji picker for the current message.</td></tr>
     <tr><td><strong>Shift + Space</strong></td><td><strong>Select or Unselect</strong> the current message (toggles its checkbox directly, or opens the menu and chooses <em>Select</em> automatically, skipping <em>Select all</em>).</td></tr>
     <tr><td><strong>Escape</strong></td><td>Closes menus, dialogs, and reading windows normally. From messages, returns to the chat list.</td></tr>
@@ -48,6 +49,7 @@
 <table>
   <thead><tr><th>Shortcut</th><th>Action</th></tr></thead>
   <tbody>
+    <tr><td><code>Alt + Shift + U</code></td><td><strong>Check for updates now:</strong> Check GitHub for a newer version immediately (auto-checks daily in the background).</td></tr>
     <tr><td><code>F12</code></td><td><strong>Phone-number login code reader:</strong> Reads the 8-character WhatsApp <em>Link with phone number</em> code clearly character-by-character and copies it to the clipboard. Also mentioned by <code>F1</code> on the login screen.</td></tr>
     <tr><td><code>Alt + 3</code></td><td>Jump to the <strong>first unread message</strong> in the open chat.</td></tr>
     <tr><td><code>Alt + U</code></td><td>Jump to the <strong>next unread chat</strong> in the chat list.</td></tr>
