@@ -2,13 +2,13 @@
 
 **WhatsApp Focus Walker** is a safe, all-in-one NVDA add-on for the Microsoft Store **WhatsApp Desktop (WebView2)** app. Navigate simply like a website using **Arrow keys, Tab, Enter, Space, Escape, and three easy Space combinations** — combining a **phone-number login pairing code reader** with the best pure-NVDA features from **WhatsAppNG (WhatsApp Desktop accessibility enhancements)**, **WhatsApp Desktop Enhancer**, and **WhatsApp Companion**.
 
-> **Status: Public Beta (`v0.9.3-beta`)** — Automated checks pass on real Windows (`x86` Python 3.11 and `x64` Python 3.13). Share testing feedback in **[GitHub Issues](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)**!
+> **Status: Public Beta (`v0.9.4-beta`)** — Automated checks pass on real Windows (`x86` Python 3.11 and `x64` Python 3.13). Share testing feedback in **[GitHub Issues](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)**!
 
 ---
 
 ## Download & Install
 
-1. Go to **[Releases](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases)** and download **`whatsAppFocusWalker-0.9.3.nvda-addon`** (no GitHub login required).
+1. Go to **[Releases](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases)** and download **`whatsAppFocusWalker-0.9.4.nvda-addon`** (no GitHub login required).
 2. Press **Enter** (or double-click) the file in Windows File Explorer.
 3. Confirm installation and restart NVDA when prompted.
 4. **Automatic Updates:** Once installed, WhatsApp Focus Walker automatically checks GitHub once a day for new releases (including public betas) and notifies you with a one-click **Download & Install** dialog. You can toggle this or click **Check for updates now** in **NVDA Menu > Preferences > Settings > WhatsApp Focus Walker**, or press **`Alt + Shift + U`** / open **NVDA Menu > Tools > Check for WhatsApp Focus Walker updates**.
@@ -25,7 +25,7 @@ Open **NVDA Menu > Preferences > Settings > WhatsApp Focus Walker** (all saved v
 - **Automatically check for updates:** **On** by default (daily GitHub check including betas; skips versions you chose to skip). When off, checks only on request.
 - **Check for updates now** button: matches `Alt + Shift + U` and the NVDA Tools menu entry.
 - **Show all chats in the chat list:** **On** by default (nothing may filter, hide, or reorder chats).
-- **Cache lifetime (seconds):** **5** by default (range `1`–`120`, typed values clamped, applied immediately on save with no restart). The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. List detection works structurally across any interface language and text direction (including Gujarati, Marathi, Hindi, English, and RTL languages like Arabic).
+- **Cache lifetime (seconds):** **5** by default (range `1`–`120`, typed values clamped, applied immediately on save with no restart). The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired or cold, keys never block waiting for a scan: they serve the previous entry immediately and refresh asynchronously via `core.callLater`. List and row detection handles `Microsoft.UI.Content.DesktopChildSiteBridge` wrappers, `Row` / `DataItem` / `ListItem` roles, and message `Section` containers across any interface language and text direction (including Gujarati, Marathi, Hindi, English, and RTL languages like Arabic).
 
 ---
 

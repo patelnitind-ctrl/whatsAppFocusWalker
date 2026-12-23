@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WhatsApp Focus Walker 0.9.3 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.4 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -80,7 +80,7 @@ except Exception:  # pragma: no cover
 	wx = None
 
 CATEGORY = "WhatsApp Focus Walker"
-ADDON_VERSION = "0.9.3"
+ADDON_VERSION = "0.9.4"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -246,7 +246,12 @@ CONTROL_ROLES = (
 	"RADIOBUTTON",
 	"COMBOBOX",
 )
-MESSAGE_ROLES = ("LISTITEM", "ROW", "GROUPING", "GROUP", "TABLECELL", "TABLE_CELL", "TREEVIEWITEM")
+ROW_ROLES = ("ROW", "DATAITEM", "DATA_ITEM", "LISTITEM", "TREEVIEWITEM")
+MESSAGE_ROLES = (
+	"LISTITEM", "ROW", "DATAITEM", "DATA_ITEM",
+	"GROUPING", "GROUP", "TABLECELL", "TABLE_CELL", "TREEVIEWITEM",
+)
+CONTAINER_WRAPPER_ROLES = ("SECTION", "GROUPING", "GROUP", "PANE", "WINDOW", "CUSTOM", "REGION", "UNKNOWN")
 LIST_ROLES = ("LIST", "TABLE", "DATAGRID", "DATA_GRID", "TREEVIEW")
 POPUP_ROLES = ("MENU", "MENUBAR", "POPUPMENU", "DIALOG", "COMBOBOX")
 EDIT_ROLES = ("EDITABLETEXT", "DOCUMENT")
@@ -342,7 +347,7 @@ _USAGE_HINT_PATTERNS = (
 
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
-HELP_TEXT = """WhatsApp Focus Walker 0.9.3 - Quick Help Guide
+HELP_TEXT = """WhatsApp Focus Walker 0.9.4 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -372,7 +377,7 @@ HELP_TEXT = """WhatsApp Focus Walker 0.9.3 - Quick Help Guide
   - Automatically check for updates: On by default (checks GitHub daily for new releases including betas).
   - Check for updates now button: matches Alt+Shift+U and the NVDA Tools menu entry.
   - Show all chats in the chat list: On by default (never filters, hides, or reorders chats).
-  - Cache lifetime (seconds): Default 5 (range 1 to 120), applied immediately on save with no restart. The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure.
+  - Cache lifetime (seconds): Default 5 (range 1 to 120), applied immediately on save with no restart. The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired, keys serve the previous entry immediately while refreshing in the background.
 
 === Login, Reading, Unread & All-in-One Features (optional) ===
 - F3 / Alt+Enter: Expand all Read more sections and open the full message in a Browse Mode reading window.
@@ -1216,19 +1221,101 @@ def _sender_colon_like(text):
 	return not head.isdigit()
 
 
+_ROW_TIME_RE = re.compile(r"\b\d{1,2}[:.]\d{2}\b|\b(?:am|pm)\b|[٠-٩०-९૦-૯]{1,2}[:.][٠-٩०-९૦-૯]{2}", re.IGNORECASE)
+
+
+def _is_bridge_wrapper(obj):
+	"""True for Microsoft.UI.Content.DesktopChildSiteBridge or unnamed generic wrappers."""
+	if obj is None:
+		return False
+	try:
+		cls = (obj.windowClassName or "").lower()
+		if "desktopchildsitebridge" in cls or "childsitebridge" in cls:
+			return True
+	except Exception:
+		pass
+	if role_is(obj, *ROW_ROLES, *LIST_ROLES, *EDIT_ROLES, *CONTROL_ROLES):
+		return False
+	if role_is(obj, *CONTAINER_WRAPPER_ROLES) and not _name(obj) and not _desc(obj):
+		return True
+	return False
+
+
+def _looks_like_row_text(text, desc=""):
+	"""Language-independent check for structured row text (sender, preview, time)."""
+	combined = (text or "").strip()
+	d = (desc or "").strip()
+	if combined and d:
+		return True
+	if not combined and d:
+		combined = d
+	if len(combined) < 4:
+		return False
+	if _ROW_TIME_RE.search(combined):
+		return True
+	if _sender_colon_like(combined):
+		return True
+	if "," in combined and len(combined) >= 10:
+		return True
+	return False
+
+
+def _unwrap_to_row(node, max_depth=3, cap=20):
+	"""Walk down through DesktopChildSiteBridge or unnamed containers to the real row."""
+	if node is None:
+		return None
+	if role_is(node, *ROW_ROLES) and not _is_bridge_wrapper(node):
+		return node
+	fallback = None
+	for sub, _d in iter_descendants(node, max_depth=max_depth, cap=cap):
+		if _is_bridge_wrapper(sub):
+			continue
+		if role_is(sub, *ROW_ROLES):
+			if _name(sub) or _desc(sub):
+				return sub
+			if fallback is None:
+				fallback = sub
+		elif fallback is None and _looks_like_row_text(_name(sub), _desc(sub)):
+			fallback = sub
+	return fallback if fallback is not None else node
+
+
+def _effective_list_item(item):
+	"""Return the real row node inside a bridge/unnamed wrapper (reads 1-2 levels down)."""
+	if item is None:
+		return None
+	if _is_bridge_wrapper(item) or (not _name(item) and not _desc(item) and not role_is(item, *ROW_ROLES)):
+		return _unwrap_to_row(item, max_depth=2, cap=12)
+	return item
+
+
 def _analyze_list_candidate(node, kids, tree_index, depth, fg_rect):
-	"""Compute structural features for one non-filter list container."""
+	"""Compute structural features for one non-filter list container.
+
+	Reads through DesktopChildSiteBridge / unnamed wrapper children so a TABLE of
+	bridge-wrapped rows scores the real rows underneath.
+	"""
 	sample = kids[:12]
 	rich_ctrl_count = 0
 	single_btn_count = 0
 	desc_count = 0
 	sender_colon_count = 0
-	for k in sample:
-		if _desc(k):
-			desc_count += 1
+	row_text_count = 0
+	row_role_count = 0
+	for raw_k in sample:
+		k = _effective_list_item(raw_k)
+		if k is None:
+			continue
+		if role_is(k, *ROW_ROLES):
+			row_role_count += 1
+		kd = _desc(k)
 		kn = _name(k)
+		if kd:
+			desc_count += 1
 		if kn and _sender_colon_like(kn):
 			sender_colon_count += 1
+		if _looks_like_row_text(kn, kd):
+			row_text_count += 1
 		btns = 0
 		has_media_or_rich = False
 		for sub, _sd in iter_descendants(k, max_depth=3, cap=30):
@@ -1261,6 +1348,8 @@ def _analyze_list_candidate(node, kids, tree_index, depth, fg_rect):
 		"single_btn_count": single_btn_count,
 		"desc_count": desc_count,
 		"sender_colon_count": sender_colon_count,
+		"row_text_count": row_text_count,
+		"row_role_count": row_role_count,
 		"name_hint": _match_list_kind(node),
 		"contains_focus": False,
 		"key": element_key(node),
@@ -1472,9 +1561,15 @@ def _classify_lists_with_meta(foreground, max_depth=14, cap=900, focus=None):
 				chat_score += 2
 				has_structural_signal = True
 
-		# 6. Descriptive item density and sender-colon pattern.
+		# 6. Descriptive item density, structured row text (sender/preview/time), and sender-colon pattern.
 		if c["desc_count"] >= 2 and c["rich_ctrl_count"] == 0 and len(candidates) >= 2:
 			chat_score += 1
+			has_structural_signal = True
+		if c["row_text_count"] >= 2 and c["rich_ctrl_count"] == 0 and not paired_with_msg_edit:
+			chat_score += 2
+			has_structural_signal = True
+		elif c["row_text_count"] >= 2 and paired_with_msg_edit:
+			msg_score += 1
 			has_structural_signal = True
 		if c["sender_colon_count"] >= 1 and len(candidates) == 1 and has_structural_signal:
 			msg_score += 1
@@ -1621,24 +1716,37 @@ def is_context_menu_trigger(obj):
 
 
 def _direct_child_containing(parent, target, max_hops=12):
-	"""Single walk up from target to the direct child of parent, capped at max_hops."""
+	"""Single walk up from target to the real row under parent, capped at max_hops.
+
+	Skips intermediate bridge/unnamed wrappers (e.g. Microsoft.UI.Content.DesktopChildSiteBridge)
+	between a TABLE/LIST and its row/DataItem/ListItem.
+	"""
 	if parent is None or target is None:
 		return None
 	with _KeyMemoScope():
 		parent_rid = _runtime_id(parent)
 		parent_key = None if parent_rid is not None else element_key(parent)
 		prev = None
+		nearest_row = None
 		cur = target
 		for _ in range(max_hops):
 			if cur is None:
 				return None
 			if cur is parent:
-				return prev
+				if nearest_row is not None:
+					return nearest_row
+				return _unwrap_to_row(prev) if prev is not None else None
 			if parent_rid is not None:
 				if _runtime_id(cur) == parent_rid:
-					return prev
+					if nearest_row is not None:
+						return nearest_row
+					return _unwrap_to_row(prev) if prev is not None else None
 			elif parent_key is not None and element_key(cur) == parent_key:
-				return prev
+				if nearest_row is not None:
+					return nearest_row
+				return _unwrap_to_row(prev) if prev is not None else None
+			if nearest_row is None and role_is(cur, *ROW_ROLES):
+				nearest_row = cur
 			prev = cur
 			cur = _parent(cur)
 	return None
@@ -1716,17 +1824,28 @@ def find_chat_row_for(fg, focus, msg_info=None, chat_info=None):
 			return row
 		if focus is chat_node or same_element(chat_node, focus):
 			return focus
-	# Strict fallback for WebView2 layouts where the chat list lacks a standard LIST role:
-	# require a row role in either outer side pane (LTR/RTL) with a context-menu cue.
+	# Fallback for WebView2 / WinUI layouts where the chat list is not yet cached or lacks a standard LIST role:
+	# walk through unnamed/bridge containers to find a row/DataItem/ListItem (identified by role,
+	# structured sender/preview/time text, or context-menu cue) in either outer side pane (LTR/RTL safe).
 	cur = focus
+	if _is_bridge_wrapper(cur):
+		unwrapped = _unwrap_to_row(cur, max_depth=3, cap=16)
+		if unwrapped is not None and unwrapped is not cur:
+			cur = unwrapped
 	if is_context_menu_trigger(cur):
 		cur = _parent(cur)
-	for _ in range(4):
+	for _ in range(8):
 		if cur is None or role_is(cur, "DESKTOP", "WINDOW"):
 			break
-		if role_is(cur, *MESSAGE_ROLES):
-			if _in_side_pane(fg, cur) and not _is_filter_pill_obj(cur) and _has_chat_row_context_menu_cue(cur):
-				return cur
+		if _is_bridge_wrapper(cur):
+			cur = _parent(cur)
+			continue
+		if role_is(cur, *ROW_ROLES, *MESSAGE_ROLES):
+			if _is_filter_pill_obj(cur):
+				return None
+			if _in_side_pane(fg, cur):
+				if _has_chat_row_context_menu_cue(cur) or _looks_like_row_text(_name(cur), _desc(cur)):
+					return cur
 			break
 		cur = _parent(cur)
 	return None
@@ -1825,23 +1944,85 @@ def collect_controls(message, cap=16, include_unnamed=False):
 def looks_like_message(obj):
 	if obj is None:
 		return False
-	if role_is(obj, *MESSAGE_ROLES):
+	# Skip DesktopChildSiteBridge shells so callers resolve through to the real row.
+	if _is_bridge_wrapper(obj):
+		return False
+	if role_is(obj, *ROW_ROLES):
 		return True
-	if _name(obj) and collect_controls(obj, cap=1):
+	if role_is(obj, *MESSAGE_ROLES) and (_name(obj) or _desc(obj) or collect_controls(obj, cap=1)):
+		return True
+	name = _name(obj)
+	desc = _desc(obj)
+	if (name or desc) and collect_controls(obj, cap=1):
+		return True
+	if _looks_like_row_text(name, desc) and not role_is(obj, *LIST_ROLES, *EDIT_ROLES, *CONTROL_ROLES):
 		return True
 	return False
 
 
+def _find_message_descendant(obj, max_depth=4, cap=40):
+	"""Find the real message row beneath a focused section or unnamed container."""
+	if obj is None:
+		return None
+	fallback = None
+	for sub, _depth in iter_descendants(obj, max_depth=max_depth, cap=cap):
+		if _is_bridge_wrapper(sub) or role_is(sub, *LIST_ROLES, *EDIT_ROLES):
+			continue
+		if role_is(sub, *ROW_ROLES):
+			if _name(sub) or _desc(sub) or collect_controls(sub, cap=1):
+				return sub
+			if fallback is None:
+				fallback = sub
+		elif fallback is None and looks_like_message(sub):
+			fallback = sub
+	return fallback
+
+
+def _nearest_message_row(obj, max_siblings=6):
+	"""Find the nearest adjacent message row sibling (prefers previous/latest)."""
+	if obj is None:
+		return None
+	for step_fn in (_prev, _next):
+		cur = obj
+		for _ in range(max_siblings):
+			cur = step_fn(cur)
+			if cur is None:
+				break
+			if looks_like_message(cur):
+				return cur
+			sub = _find_message_descendant(cur, max_depth=3, cap=16)
+			if sub is not None:
+				return sub
+	return None
+
+
 def find_message_container(focus):
+	if focus is None:
+		return None
+	# 1. If focus sits on a section, DesktopChildSiteBridge, or unnamed wrapper,
+	#    look beneath it for the actual message row first.
+	if not role_is(focus, *LIST_ROLES, *EDIT_ROLES, "DESKTOP", "WINDOW"):
+		if _is_bridge_wrapper(focus) or role_is(focus, "SECTION") or (
+			role_is(focus, *CONTAINER_WRAPPER_ROLES) and not _name(focus)
+		):
+			inner = _find_message_descendant(focus)
+			if inner is not None:
+				return inner
+	# 2. Walk upward up to 14 hops (skipping bridge/unnamed containers and stopping at list/window).
 	cur = focus
 	for _ in range(14):
-		if cur is None:
-			return None
-		if role_is(cur, "DESKTOP", "WINDOW"):
-			return None
+		if cur is None or role_is(cur, "DESKTOP", "WINDOW", *LIST_ROLES):
+			break
 		if looks_like_message(cur):
 			return cur
 		cur = _parent(cur)
+	# 3. Last resort: find the nearest message row sibling around focus or its wrapper parent.
+	near = _nearest_message_row(focus)
+	if near is not None:
+		return near
+	parent = _parent(focus)
+	if parent is not None and not role_is(parent, "DESKTOP", "WINDOW", *LIST_ROLES):
+		return _nearest_message_row(parent)
 	return None
 
 
@@ -2564,6 +2745,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._stop_keys = []
 		self._stop_focusable = []
 		self._stops_cache = {}  # (container_key, cache_gen) -> (stops, focusable_flags, stop_keys)
+		self._in_key_press = 0
+		self._refresh_pending = set()
+		self._refresh_token = 0
 		self._unfocusable_keys = set()
 		# Latency & cache telemetry for F11 dump
 		self._timings = deque(maxlen=40)
@@ -2785,11 +2969,31 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._container = None
 		self._msg_list_node = None
 
+	def _key_press(self):
+		"""Context manager marking a key script so _lists() never blocks on a UIA scan."""
+		plugin = self
+
+		class _Scope:
+			def __enter__(self):
+				plugin._in_key_press += 1
+				self._memo = _KeyMemoScope()
+				self._memo.__enter__()
+				return self
+
+			def __exit__(self, *exc):
+				self._memo.__exit__(*exc)
+				plugin._in_key_press = max(0, plugin._in_key_press - 1)
+				return False
+
+		return _Scope()
+
 	def _invalidate_cache(self):
 		"""Clear per-window list, stop-list, and focus caches and advance generation."""
 		self._fg_cache = None
 		self._lists_cache.clear()
 		self._stops_cache.clear()
+		self._refresh_pending.clear()
+		self._refresh_token += 1
 		self._cache_gen += 1
 		self._chat_row_cache.clear()
 		self._last_chat_list_key = None
@@ -2803,17 +3007,74 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._invalidate_cache()
 		return ttl
 
+	def _schedule_lists_refresh(self, fg, win_key):
+		"""Queue at most one deferred list scan per window via core.callLater."""
+		if self._terminated or win_key is None or win_key in self._refresh_pending:
+			return False
+		self._refresh_pending.add(win_key)
+		token = self._refresh_token
+		try:
+			core.callLater(0, self._refresh_lists_async, fg, win_key, token)
+			return True
+		except Exception:
+			self._refresh_pending.discard(win_key)
+			return False
+
+	def _scan_and_swap_lists(self, fg, win_key):
+		"""Run _classify_lists_with_meta and atomically swap the complete entry in."""
+		self._cache_misses += 1
+		t0 = time.perf_counter()
+		result, header_node = _classify_lists_with_meta(fg)
+		elapsed_ms = (time.perf_counter() - t0) * 1000.0
+		now = time.monotonic()
+		self._last_lists_scan_ms = elapsed_ms
+		self._record_timing("lists_scan", elapsed_ms, cache_hit=False)
+		cur_header = _chat_header_title(fg, header_node)
+		msg_node, chat_node = result[0][0], result[1][0]
+		msg_rid = _runtime_id(msg_node)
+		chat_rid = _runtime_id(chat_node)
+		new_chat_key = (
+			("rid", chat_rid)
+			if chat_rid is not None
+			else (element_key(chat_node) if chat_node is not None else None)
+		)
+		# Build the complete tuple first, then swap in a single assignment so
+		# readers never observe a half-built entry; bump _cache_gen once swapped.
+		new_entry = (now, cur_header, header_node, result, msg_rid, chat_rid)
+		self._lists_cache[win_key] = new_entry
+		if self._last_fg_hwnd_key is None:
+			self._last_fg_hwnd_key = win_key
+		if new_chat_key != self._last_chat_list_key:
+			self._chat_row_cache.clear()
+			self._last_chat_list_key = new_chat_key
+		self._stops_cache.clear()
+		self._cache_gen += 1
+		return result
+
+	def _refresh_lists_async(self, fg, win_key, token):
+		"""Deferred list refresh invoked via core.callLater after the key press completes."""
+		self._refresh_pending.discard(win_key)
+		if self._terminated or token != self._refresh_token:
+			return
+		cur_fg = self._whatsapp_window()
+		target_fg = cur_fg if (cur_fg is not None and self._win_key(cur_fg) == win_key) else fg
+		if target_fg is None or self._win_key(target_fg) != win_key:
+			return
+		if cur_fg is not None and self._win_key(cur_fg) != win_key:
+			return
+		self._scan_and_swap_lists(target_fg, win_key)
+
 	def _lists(self, fg, force=False):
 		"""Return ((msg_node, msg_kids), (chat_node, chat_kids)) from per-window cache.
 
-		Cache key is (window_handle_key, self._cache_gen). On a hit, checks TTL,
-		open-chat header title, and a single runtime-id comparison per cached list node
-		(falling back to a parent walk only if the runtime-id check fails).
+		Cache key is window_handle_key with entries replaced in one atomic assignment.
+		On a key press (self._in_key_press > 0), never block for a UIA scan: serve the
+		fresh or stale entry immediately (or empty on cold cache) and queue a deferred
+		refresh via core.callLater so lists_scan always lands after the key's timing.
 		"""
 		win_key = self._win_key(fg)
-		cache_key = (win_key, self._cache_gen)
 		now = time.monotonic()
-		entry = None if force else self._lists_cache.get(cache_key)
+		entry = None if force else self._lists_cache.get(win_key)
 		if entry is not None:
 			ts, cached_header, header_node, result, msg_rid, chat_rid = entry
 			(msg_node, _msg_kids), (chat_node, _chat_kids) = result
@@ -2832,25 +3093,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if not expired and not header_changed and nodes_ok:
 				self._cache_hits += 1
 				return result
+			if self._in_key_press > 0 and not force:
+				# Serve stale entry immediately and refresh asynchronously after this key!
+				self._schedule_lists_refresh(fg, win_key)
+				return result
 			self._invalidate_cache()
-			cache_key = (win_key, self._cache_gen)
-		self._cache_misses += 1
-		t0 = time.perf_counter()
-		result, header_node = _classify_lists_with_meta(fg)
-		elapsed_ms = (time.perf_counter() - t0) * 1000.0
-		self._last_lists_scan_ms = elapsed_ms
-		self._record_timing("lists_scan", elapsed_ms, cache_hit=False)
-		cur_header = _chat_header_title(fg, header_node)
-		msg_node, chat_node = result[0][0], result[1][0]
-		msg_rid = _runtime_id(msg_node)
-		chat_rid = _runtime_id(chat_node)
-		new_chat_key = ("rid", chat_rid) if chat_rid is not None else (element_key(chat_node) if chat_node is not None else None)
-		if new_chat_key != self._last_chat_list_key:
-			self._chat_row_cache.clear()
-			self._last_chat_list_key = new_chat_key
-		# Keep _cache_gen steady after storing so subsequent lookups hit this entry.
-		self._lists_cache[cache_key] = (now, cur_header, header_node, result, msg_rid, chat_rid)
-		return result
+			return self._scan_and_swap_lists(fg, win_key)
+		if self._in_key_press > 0 and not force:
+			# Cold cache on a key press: return immediately without blocking and warm asynchronously.
+			self._schedule_lists_refresh(fg, win_key)
+			return ((None, []), (None, []))
+		return self._scan_and_swap_lists(fg, win_key)
 
 	def _index_of_focus(self):
 		try:
@@ -2955,17 +3208,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return None
 		if focus is None or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
 			return None
-		# Fast path: reuse cached result for the current focus + list cache generation.
+		# Fast path: reuse cached row as long as the window and chat list node are unchanged.
 		fkey = element_key(focus)
+		win_key = self._win_key(fg)
 		cached = self._chat_row_cache.get(fkey)
-		if cached is not None and cached[0] == self._cache_gen:
-			return cached[1]
+		if cached is not None and cached[0] == self._last_chat_list_key and cached[1] == win_key:
+			return cached[2]
 		msg_info, chat_info = self._lists(fg)
 		row = find_chat_row_for(fg, focus, msg_info=msg_info, chat_info=chat_info)
-		if fkey is not None:
+		if fkey is not None and win_key in self._lists_cache:
 			if len(self._chat_row_cache) > 64:
 				self._chat_row_cache.clear()
-			self._chat_row_cache[fkey] = (self._cache_gen, row)
+			self._chat_row_cache[fkey] = (self._last_chat_list_key, win_key, row)
 		return row
 
 	def _in_chat_list(self, fg, focus=None):
@@ -2981,7 +3235,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		msg_node, msg_kids = msg_info
 		if msg_node is None or not msg_kids:
 			return False
-		return is_ancestor_of(msg_node, focus)
+		return is_ancestor_of(msg_node, focus, max_hops=16)
 
 	def _focus_unread_or_latest(self, kids, msg_list_node=None):
 		if not kids:
@@ -3111,8 +3365,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			focus = None
 		if focus is not None:
-			# Fast path: walk up from focus without re-scanning the entire UIA tree.
-			if self._msg_list_node is not None and is_ancestor_of(self._msg_list_node, focus):
+			# Fast path: walk up/down from focus without re-scanning the entire UIA tree.
+			if self._msg_list_node is not None and is_ancestor_of(self._msg_list_node, focus, max_hops=16):
 				container = find_message_container(focus)
 				if container is not None:
 					return container
@@ -3121,13 +3375,21 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			msg_node, kids = self._lists(fg)[0]
 			if msg_node is not None:
 				if same_element(focus, msg_node) and kids:
-					return kids[-1]
-				if is_ancestor_of(msg_node, focus):
+					return _unwrap_to_row(kids[-1])
+				if is_ancestor_of(msg_node, focus, max_hops=16):
 					container = find_message_container(focus)
 					if container is not None:
 						return container
+					if kids:
+						return _unwrap_to_row(kids[-1])
 			if role_is(focus, *EDIT_ROLES):
-				return kids[-1] if kids else None
+				return _unwrap_to_row(kids[-1]) if kids else None
+			# Cold-cache / WebView2 section fallback: resolve the message under the focused
+			# section or unnamed container, or the nearest message row sibling.
+			if not role_is(focus, *LIST_ROLES, "DESKTOP", "WINDOW") and not in_popup_or_dialog(focus):
+				container = find_message_container(focus)
+				if container is not None:
+					return container
 		return None
 
 	def _should_step(self, fg, allow_slider=False):
@@ -3502,6 +3764,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._open_poll_token += 1
 			self._invalidate_cache()
 			self._reset()
+			if now_wa:
+				# Pre-warm the per-window list cache asynchronously after foreground switch.
+				self._schedule_lists_refresh(obj, self._last_fg_hwnd_key)
 			if now_wa and not was_wa and get_setting("onOpenAction") != "do_nothing":
 				token = self._open_poll_token
 				core.callLater(500, self._apply_open_action, obj, token)
@@ -3530,7 +3795,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					self._invalidate_cache()
 					self._last_fg_hwnd_key = win_key
 				elif win_key is not None:
-					entry = self._lists_cache.get((win_key, self._cache_gen))
+					entry = self._lists_cache.get(win_key)
 					if entry is not None:
 						_ts, _hdr, _hdr_node, result, _msg_rid, chat_rid = entry
 						chat_node = result[1][0]
@@ -3573,7 +3838,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_arrowDown(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			with _KeyMemoScope():
+			with self._key_press():
 				fg = self._whatsapp_window()
 				if fg is None or not self._should_step(fg, allow_slider=True):
 					return self._pass_through(gesture)
@@ -3588,7 +3853,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_arrowUp(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			with _KeyMemoScope():
+			with self._key_press():
 				fg = self._whatsapp_window()
 				if fg is None or not self._should_step(fg, allow_slider=True):
 					return self._pass_through(gesture)
@@ -3603,7 +3868,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_arrowRight(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			with _KeyMemoScope():
+			with self._key_press():
 				fg = self._whatsapp_window()
 				if fg is None:
 					return self._pass_through(gesture)
@@ -3631,7 +3896,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_arrowLeft(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			with _KeyMemoScope():
+			with self._key_press():
 				fg = self._whatsapp_window()
 				if fg is None:
 					return self._pass_through(gesture)
@@ -3660,18 +3925,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_smartEnter(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			fg = self._whatsapp_window()
-			if fg is None:
+			with self._key_press():
+				fg = self._whatsapp_window()
+				if fg is None:
+					return self._pass_through(gesture)
+				if get_setting("onOpenAction") != "do_nothing":
+					try:
+						focus = api.getFocusObject()
+					except Exception:
+						focus = None
+					if focus is not None and not role_is(focus, *EDIT_ROLES) and not in_popup_or_dialog(focus):
+						if self._chat_row_from_focus(fg, focus) is not None:
+							self._schedule_post_open_action(fg)
 				return self._pass_through(gesture)
-			if get_setting("onOpenAction") != "do_nothing":
-				try:
-					focus = api.getFocusObject()
-				except Exception:
-					focus = None
-				if focus is not None and not role_is(focus, *EDIT_ROLES) and not in_popup_or_dialog(focus):
-					if self._chat_row_from_focus(fg, focus) is not None:
-						self._schedule_post_open_action(fg)
-			return self._pass_through(gesture)
 		finally:
 			self._record_timing("smartEnter", (time.perf_counter() - t0) * 1000.0)
 
@@ -3680,23 +3946,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		category=CATEGORY,
 	)
 	def script_smartSpace(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None:
-			return self._pass_through(gesture)
-		try:
-			focus = api.getFocusObject()
-		except Exception:
-			return self._pass_through(gesture)
-		if role_is(focus, *SPACE_PASSTHROUGH_ROLES) or in_popup_or_dialog(focus):
-			return self._pass_through(gesture)
-		if self._in_chat_list(fg, focus):
-			return self._pass_through(gesture)
-		if self._stops and 0 <= self._index < len(self._stops):
-			stop = self._stops[self._index]
-			if role_is(stop, *CONTROL_ROLES):
-				self._activate_obj(stop, gesture=gesture, open_text_fallback=False)
-				return
-		self._pass_through(gesture)
+		with self._key_press():
+			fg = self._whatsapp_window()
+			if fg is None:
+				return self._pass_through(gesture)
+			try:
+				focus = api.getFocusObject()
+			except Exception:
+				return self._pass_through(gesture)
+			if role_is(focus, *SPACE_PASSTHROUGH_ROLES) or in_popup_or_dialog(focus):
+				return self._pass_through(gesture)
+			if self._in_chat_list(fg, focus):
+				return self._pass_through(gesture)
+			if self._stops and 0 <= self._index < len(self._stops):
+				stop = self._stops[self._index]
+				if role_is(stop, *CONTROL_ROLES):
+					self._activate_obj(stop, gesture=gesture, open_text_fallback=False)
+					return
+			self._pass_through(gesture)
 
 	@script(
 		description="Applications / Shift+F10 / Insert+Space (NVDA+Space) / Shift+Enter: open context menu / More options",
@@ -3903,29 +4170,30 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_smartTab(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			fg = self._whatsapp_window()
-			if fg is None:
-				return self._pass_through(gesture)
-			try:
-				focus = api.getFocusObject()
-			except Exception:
-				return self._pass_through(gesture)
-			if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
-				return self._pass_through(gesture)
-			if self._walking() and not is_focusable(self._container):
-				if not self._focus_message_field(fg):
-					self._pass_through(gesture)
-				return
-			if self._in_chat_list(fg, focus):
-				self._last_chat = focus
-				if not self._enter_messages(fg):
-					self._pass_through(gesture)
-				return
-			if self._should_step(fg, allow_slider=True):
-				if not self._focus_message_field(fg):
-					self._pass_through(gesture)
-				return
-			self._pass_through(gesture)
+			with self._key_press():
+				fg = self._whatsapp_window()
+				if fg is None:
+					return self._pass_through(gesture)
+				try:
+					focus = api.getFocusObject()
+				except Exception:
+					return self._pass_through(gesture)
+				if role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+					return self._pass_through(gesture)
+				if self._walking() and not is_focusable(self._container):
+					if not self._focus_message_field(fg):
+						self._pass_through(gesture)
+					return
+				if self._in_chat_list(fg, focus):
+					self._last_chat = focus
+					if not self._enter_messages(fg):
+						self._pass_through(gesture)
+					return
+				if self._should_step(fg, allow_slider=True):
+					if not self._focus_message_field(fg):
+						self._pass_through(gesture)
+					return
+				self._pass_through(gesture)
 		finally:
 			self._record_timing("smartTab", (time.perf_counter() - t0) * 1000.0)
 
@@ -3936,24 +4204,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_smartShiftTab(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			fg = self._whatsapp_window()
-			if fg is None:
-				return self._pass_through(gesture)
-			try:
-				focus = api.getFocusObject()
-			except Exception:
-				return self._pass_through(gesture)
-			if in_popup_or_dialog(focus):
-				return self._pass_through(gesture)
-			if role_is(focus, "EDITABLETEXT"):
-				if not self._enter_messages(fg):
-					self._pass_through(gesture)
-				return
-			if (self._walking() and not is_focusable(self._container)) or self._should_step(fg, allow_slider=True):
-				if not self._go_to_chat_list(fg):
-					self._pass_through(gesture)
-				return
-			self._pass_through(gesture)
+			with self._key_press():
+				fg = self._whatsapp_window()
+				if fg is None:
+					return self._pass_through(gesture)
+				try:
+					focus = api.getFocusObject()
+				except Exception:
+					return self._pass_through(gesture)
+				if in_popup_or_dialog(focus):
+					return self._pass_through(gesture)
+				if role_is(focus, "EDITABLETEXT"):
+					if not self._enter_messages(fg):
+						self._pass_through(gesture)
+					return
+				if (self._walking() and not is_focusable(self._container)) or self._should_step(fg, allow_slider=True):
+					if not self._go_to_chat_list(fg):
+						self._pass_through(gesture)
+					return
+				self._pass_through(gesture)
 		finally:
 			self._record_timing("smartShiftTab", (time.perf_counter() - t0) * 1000.0)
 
@@ -3964,21 +4233,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_smartEscape(self, gesture):
 		t0 = time.perf_counter()
 		try:
-			fg = self._whatsapp_window()
-			if fg is None:
-				return self._pass_through(gesture)
-			try:
-				focus = api.getFocusObject()
-			except Exception:
-				return self._pass_through(gesture)
-			if in_popup_or_dialog(focus):
-				return self._pass_through(gesture)
-			if role_is(focus, *EDIT_ROLES) and not (self._walking() and not is_focusable(self._container)):
-				return self._pass_through(gesture)
-			if (self._walking() and not is_focusable(self._container)) or self._should_step(fg, allow_slider=True):
-				if self._go_to_chat_list(fg):
-					return
-			self._pass_through(gesture)
+			with self._key_press():
+				fg = self._whatsapp_window()
+				if fg is None:
+					return self._pass_through(gesture)
+				try:
+					focus = api.getFocusObject()
+				except Exception:
+					return self._pass_through(gesture)
+				if in_popup_or_dialog(focus):
+					return self._pass_through(gesture)
+				if role_is(focus, *EDIT_ROLES) and not (self._walking() and not is_focusable(self._container)):
+					return self._pass_through(gesture)
+				if (self._walking() and not is_focusable(self._container)) or self._should_step(fg, allow_slider=True):
+					if self._go_to_chat_list(fg):
+						return
+				self._pass_through(gesture)
 		finally:
 			self._record_timing("smartEscape", (time.perf_counter() - t0) * 1000.0)
 
@@ -4071,38 +4341,39 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		category=CATEGORY,
 	)
 	def script_copyFile(self, gesture):
-		fg = self._whatsapp_window()
-		if fg is None:
-			return self._pass_through(gesture)
-		container = self._current_container(fg)
-		if container is None:
-			speak_now("Move to a message first, then press F10.")
-			return
-		before, folder = snapshot_downloads()
-		if not folder:
-			speak_now("Downloads folder not found.")
-			return
-		button = find_button_by_words(container, DOWNLOAD_WORDS)
-		if button is not None:
-			self._trigger_download(button, before, folder)
-			return
-		# Look for message menu button and open it without blocking NVDA's main thread.
-		menu = find_button_by_words(container, MENU_WORDS, max_depth=4, cap=400)
-		if menu is None:
-			buttons = collect_controls(container, include_unnamed=True)
-			buttons = [b for b in buttons if role_is(b, "BUTTON", "TOGGLEBUTTON", "MENUBUTTON")]
-			if buttons:
-				menu = buttons[-1]
-		if menu is None:
-			speak_now("Download button not found. Open the message menu and choose Download, or press F11 for a dump.")
-			return
-		try:
-			menu.setFocus()
-			menu.doAction()
-		except Exception:
-			speak_now("Could not open the message menu.")
-			return
-		core.callLater(450, self._delayed_find_and_download, before, folder, 3)
+		with self._key_press():
+			fg = self._whatsapp_window()
+			if fg is None:
+				return self._pass_through(gesture)
+			container = self._current_container(fg)
+			if container is None:
+				speak_now("Move to a message first, then press F10.")
+				return
+			before, folder = snapshot_downloads()
+			if not folder:
+				speak_now("Downloads folder not found.")
+				return
+			button = find_button_by_words(container, DOWNLOAD_WORDS)
+			if button is not None:
+				self._trigger_download(button, before, folder)
+				return
+			# Look for message menu button and open it without blocking NVDA's main thread.
+			menu = find_button_by_words(container, MENU_WORDS, max_depth=4, cap=400)
+			if menu is None:
+				buttons = collect_controls(container, include_unnamed=True)
+				buttons = [b for b in buttons if role_is(b, "BUTTON", "TOGGLEBUTTON", "MENUBUTTON")]
+				if buttons:
+					menu = buttons[-1]
+			if menu is None:
+				speak_now("Download button not found. Open the message menu and choose Download, or press F11 for a dump.")
+				return
+			try:
+				menu.setFocus()
+				menu.doAction()
+			except Exception:
+				speak_now("Could not open the message menu.")
+				return
+			core.callLater(450, self._delayed_find_and_download, before, folder, 3)
 
 	@script(
 		description="Go to the message input field (F2 / Alt+D)",

@@ -47,6 +47,8 @@ class FakeRole(IntEnum):
 	HEADER = 32
 	BANNER = 33
 	HEADING = 34
+	DATAITEM = 35
+	SECTION = 36
 
 
 class FakeState(IntEnum):
@@ -404,6 +406,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual([mod._name(c) for c in controls], ["Play", "Seek", "Download"])
 
 	def test_down_and_up_arrow_walk_without_off_by_one(self):
+		self.plugin._lists(self.tree.fg)
 		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))  # idx 1 -> Play
 		self.assertEqual(self.plugin._index, 1)
 		self.assertIs(state["nav"], self.tree.m1_play)
@@ -428,6 +431,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(self.tree.m1_dl.action_count, 1)
 
 	def test_left_right_arrows_and_slider_passthrough(self):
+		self.plugin._lists(self.tree.fg)
 		# In chat list, Right/Left pass through without touching stepping state.
 		state["focus"] = self.tree.chat1
 		g_chat_right = FakeGesture("kb:rightArrow")
@@ -547,6 +551,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(len(state["call_later"]), 1)
 
 	def test_tab_shift_tab_and_escape_flow(self):
+		self.plugin._lists(self.tree.fg)
 		state["focus"] = self.tree.chat1
 		self.plugin.script_smartTab(FakeGesture("kb:tab"))
 		self.assertIs(self.plugin._container, self.tree.m3)
@@ -619,6 +624,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(g2.sent, 1)
 
 	def test_copy_file_uses_non_blocking_menu_timer(self):
+		self.plugin._lists(self.tree.fg)
 		state["focus"] = self.tree.m2
 		t0 = time.time()
 		self.plugin.script_copyFile(FakeGesture("kb:f10"))
@@ -667,6 +673,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(state["browseable"][-1][0], "WhatsApp Focus Walker Help")
 
 	def test_navigation_works_when_message_container_not_focusable(self):
+		self.plugin._lists(self.tree.fg)
 		def refuse_focus():
 			raise RuntimeError("not focusable")
 		self.tree.m3.setFocus = refuse_focus
@@ -737,13 +744,14 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.3", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.4", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
 				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
 				self.assertIn("List cache:", text)
 				self.assertIn("== Key & scan timings (ms) ==", text)
 				self.assertIn("arrowDown", text)
+				self.assertLess(text.find("arrowDown"), text.find("lists_scan"))
 			finally:
 				for k, v in (("TEMP", old_temp), ("HOME", old_home), ("USERPROFILE", old_userprofile)):
 					if v is not None:
@@ -1061,6 +1069,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			self.plugin.start_update_check = orig_start
 
 		# onOpenAction='focus_edit' focuses message edit box when Enter opens a chat
+		self.plugin._lists(self.tree.fg)
 		mod.set_setting("onOpenAction", "focus_edit")
 		state["call_later"].clear()
 		state["focus"] = self.tree.chat2
@@ -1084,10 +1093,15 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.plugin._invalidate_cache()
 		self.plugin._cache_hits = 0
 		self.plugin._cache_misses = 0
+		state["call_later"].clear()
 
-		# First lookup scans once; subsequent arrows reuse caches without re-walking!
+		# Cold-cache arrowDown must NOT scan synchronously; it queues a deferred refresh.
 		state["focus"] = self.tree.chat1
 		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))
+		self.assertEqual(self.plugin._cache_misses, 0)
+		self.assertEqual(len(state["call_later"]), 1)
+		_delay, refresh_fn, r_args, r_kwargs = state["call_later"].pop(0)
+		refresh_fn(*r_args, **r_kwargs)
 		self.assertEqual(self.plugin._cache_misses, 1)
 		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))
 		# Moving focus to chat2 checks _lists_cache (cache hit, still only 1 UIA scan!)
@@ -1270,6 +1284,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		state["messages"].clear()
 		state["browseable"].clear()
 		self.plugin._invalidate_cache()
+		self.plugin._lists(mr_fg)
 		g_down = FakeGesture("kb:downArrow")
 		self.plugin.script_arrowDown(g_down)
 		self.assertEqual(g_down.sent, 0)
@@ -1505,6 +1520,153 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		finally:
 			mod.wx, mod.gui, mod.settingsDialogs = orig_wx, orig_gui, orig_sd
 			self.plugin.apply_cache_ttl(5)
+
+	def test_desktop_child_site_bridge_table_rows_and_section_f10(self):
+		# Replicate real NVDA 2026.3.3rc1 layout: TABLE with 19 children, each row nested
+		# inside Microsoft.UI.Content.DesktopChildSiteBridge (plus a message SECTION wrapper).
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		fg.windowHandle = 7001
+		table = fg.add_child(FakeObj(FakeRole.TABLE, "", app="whatsapp.root", location=(0, 50, 360, 795)))
+		bridges = []
+		rows = []
+		for i in range(19):
+			br = table.add_child(FakeObj(
+				FakeRole.GROUPING, "", app="whatsapp.root",
+				location=(0, 50 + i * 60, 350, 110 + i * 60),
+				cls="Microsoft.UI.Content.DesktopChildSiteBridge",
+			))
+			role = FakeRole.DATAITEM if i == 1 else FakeRole.ROW
+			row = br.add_child(FakeObj(
+				role, f"Contact {i:02d}, Hello preview message, 10:{i:02d} AM",
+				app="whatsapp.root", location=(0, 50 + i * 60, 350, 110 + i * 60),
+			))
+			bridges.append(br)
+			rows.append(row)
+		btn_in_row = rows[3].add_child(FakeObj(FakeRole.BUTTON, "Open context menu", app="whatsapp.root", location=(310, 240, 340, 270)))
+
+		main = fg.add_child(FakeObj(FakeRole.GROUPING, "", app="whatsapp.root", location=(360, 0, 1200, 800)))
+		main.add_child(FakeObj(FakeRole.HEADER, "Contact 00", app="whatsapp.root", location=(360, 0, 1200, 60)))
+		msg_list = main.add_child(FakeObj(FakeRole.LIST, "", app="whatsapp.root", location=(360, 65, 1200, 720)))
+		sec = msg_list.add_child(FakeObj(FakeRole.SECTION, "", app="whatsapp.root", location=(370, 100, 950, 180)))
+		msg_row = sec.add_child(FakeObj(FakeRole.ROW, "Contact 00: Report.pdf, 10:05 AM", app="whatsapp.root", location=(370, 100, 950, 180)))
+		dl_btn = msg_row.add_child(FakeObj(FakeRole.BUTTON, "Menu", app="whatsapp.root", location=(900, 120, 930, 150)))
+		empty_divider = msg_list.add_child(FakeObj(FakeRole.SECTION, "", app="whatsapp.root", location=(370, 190, 950, 210)))
+		main.add_child(FakeObj(FakeRole.EDITABLETEXT, "", app="whatsapp.root", location=(370, 730, 1180, 790)))
+
+		# _classify_lists_with_meta must read through DesktopChildSiteBridge shells!
+		(m_node, _), (c_node, _) = mod.classify_lists(fg, focus=rows[0])
+		self.assertIs(c_node, table)
+		self.assertIs(m_node, msg_list)
+
+		# find_chat_row_for must return the real row/DataItem, NEVER the DesktopChildSiteBridge!
+		self.assertIs(mod.find_chat_row_for(fg, rows[0], (m_node, msg_list.children), (c_node, table.children)), rows[0])
+		self.assertIs(mod.find_chat_row_for(fg, rows[1], (m_node, msg_list.children), (c_node, table.children)), rows[1])
+		self.assertIs(mod.find_chat_row_for(fg, bridges[2], (m_node, msg_list.children), (c_node, table.children)), rows[2])
+		self.assertIs(mod.find_chat_row_for(fg, btn_in_row, (m_node, msg_list.children), (c_node, table.children)), rows[3])
+
+		# Fallback (no cached chat_node yet) must also recognize bridge-wrapped rows by text structure!
+		self.assertIs(mod.find_chat_row_for(fg, rows[0], (None, []), (None, [])), rows[0])
+		self.assertIs(mod.find_chat_row_for(fg, bridges[4], (None, []), (None, [])), rows[4])
+
+		# find_message_container resolves beneath a focused SECTION and finds nearest row from empty sibling.
+		self.assertIs(mod.find_message_container(sec), msg_row)
+		self.assertIs(mod.find_message_container(empty_divider), msg_row)
+
+		# F10 on the focused SECTION (even with a COLD cache!) must act instead of refusing.
+		state["fg"] = fg
+		state["focus"] = sec
+		state["messages"].clear()
+		self.plugin._invalidate_cache()
+		self.plugin.script_copyFile(FakeGesture("kb:f10"))
+		self.assertNotIn("Move to a message first", " ".join(state["messages"]))
+		self.assertEqual(dl_btn.action_count, 1)
+
+	def test_async_lists_scan_never_blocks_key_press_and_swaps_atomically(self):
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		fg.windowHandle = 8001
+		chats = fg.add_child(FakeObj(FakeRole.TABLE, "", app="whatsapp.root", location=(0, 50, 360, 795)))
+		chat_rows = []
+		for i in range(220):
+			r = chats.add_child(FakeObj(
+				FakeRole.ROW, f"Contact {i:03d}, preview text, 10:15 AM",
+				desc="Read", app="whatsapp.root", location=(0, 50 + i * 60, 350, 110 + i * 60),
+			))
+			chat_rows.append(r)
+		main = fg.add_child(FakeObj(FakeRole.GROUPING, "", app="whatsapp.root", location=(360, 0, 1200, 800)))
+		main.add_child(FakeObj(FakeRole.HEADER, "Contact 000", app="whatsapp.root", location=(360, 0, 1200, 60)))
+		msgs = main.add_child(FakeObj(FakeRole.LIST, "", app="whatsapp.root", location=(360, 65, 1200, 720)))
+		msgs.add_child(FakeObj(FakeRole.ROW, "Contact 000: Hi there, 10:10 AM", app="whatsapp.root", location=(370, 100, 900, 160)))
+		main.add_child(FakeObj(FakeRole.EDITABLETEXT, "", app="whatsapp.root", location=(370, 730, 1180, 790)))
+
+		state["fg"] = fg
+		state["focus"] = chat_rows[0]
+		state["call_later"].clear()
+		self.plugin._invalidate_cache()
+		self.plugin._cache_misses = 0
+		self.plugin._timings.clear()
+
+		# Cold cache: arrowDown and smartTab MUST NOT scan synchronously and coalesce to ONE refresh!
+		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))
+		self.plugin.script_smartTab(FakeGesture("kb:tab"))
+		self.assertEqual(self.plugin._cache_misses, 0)
+		self.assertEqual(len(state["call_later"]), 1)
+
+		# Execute the deferred refresh and check ordering + generation bump.
+		gen_before = self.plugin._cache_gen
+		_delay, fn, args, kwargs = state["call_later"].pop(0)
+		fn(*args, **kwargs)
+		self.assertEqual(self.plugin._cache_misses, 1)
+		self.assertEqual(self.plugin._cache_gen, gen_before + 1)
+
+		labels = [e[1] for e in self.plugin._timings]
+		self.assertEqual(labels, ["arrowDown", "smartTab", "lists_scan"])
+		self.assertIs(list(self.plugin._timings)[-1][3], False)
+
+		# Populate _chat_row_cache via warm lookup first, THEN make cache entry stale (older than CACHE_TTL).
+		win_key = self.plugin._win_key(fg)
+		self.plugin._chat_row_from_focus(fg, chat_rows[0])
+		self.assertTrue(self.plugin._chat_row_cache)
+		old_entry = self.plugin._lists_cache[win_key]
+		stale_entry = (time.monotonic() - self.plugin.CACHE_TTL - 2.0,) + old_entry[1:]
+		self.plugin._lists_cache[win_key] = stale_entry
+
+		state["focus"] = chat_rows[1]
+		self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))
+		state["focus"] = chat_rows[2]
+		self.plugin.script_arrowUp(FakeGesture("kb:upArrow"))
+		self.assertEqual(self.plugin._cache_misses, 1)  # Did NOT block!
+		self.assertTrue(self.plugin._chat_row_cache)  # NOT wiped!
+		self.assertEqual(len(state["call_later"]), 1)  # Coalesced!
+
+		# Drain refresh -> atomic swap replaces stale entry with fresh one & bumps _cache_gen.
+		gen_before2 = self.plugin._cache_gen
+		_delay, fn2, args2, kwargs2 = state["call_later"].pop(0)
+		fn2(*args2, **kwargs2)
+		self.assertEqual(self.plugin._cache_misses, 2)
+		self.assertEqual(self.plugin._cache_gen, gen_before2 + 1)
+		self.assertGreater(self.plugin._lists_cache[win_key][0], stale_entry[0])
+		# Same chat list node -> _chat_row_cache stays intact across TTL refresh!
+		self.assertTrue(self.plugin._chat_row_cache)
+
+		# Check F11 dump ordering: lists_scan lands strictly after the keys that triggered it.
+		with tempfile.TemporaryDirectory() as tmp:
+			old_temp, old_home, old_up = os.environ.get("TEMP"), os.environ.get("HOME"), os.environ.get("USERPROFILE")
+			os.environ["TEMP"] = os.environ["HOME"] = os.environ["USERPROFILE"] = tmp
+			try:
+				self.plugin.script_dump(FakeGesture("kb:f11"))
+				with open(os.path.join(tmp, "whatsapp-focus-dump.txt"), encoding="utf-8") as f:
+					dump = f.read()
+			finally:
+				for k, v in (("TEMP", old_temp), ("HOME", old_home), ("USERPROFILE", old_up)):
+					if v is not None:
+						os.environ[k] = v
+					else:
+						os.environ.pop(k, None)
+		sec_start = dump.find("== Key & scan timings (ms) ==")
+		sec_end = dump.find("== Focus chain ==")
+		lines = [l for l in dump[sec_start:sec_end].splitlines() if "arrow" in l or "lists_scan" in l or "smartTab" in l]
+		self.assertTrue(any("lists_scan" in l and "cache_hit=False" in l for l in lines))
+		self.assertIn("lists_scan", lines[-1])
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>WhatsApp Focus Walker 0.9.3 - User Guide</title>
+<title>WhatsApp Focus Walker 0.9.4 - User Guide</title>
 <style>
   body { font-family: sans-serif; max-width: 840px; margin: 24px auto; padding: 0 16px; line-height: 1.6; color: #1a1a1a; }
   h1, h2, h3 { color: #1b5e20; }
@@ -14,8 +14,8 @@
 </style>
 </head>
 <body>
-<h1>WhatsApp Focus Walker 0.9.3 (All-in-One Public Beta)</h1>
-<p><strong>WhatsApp Focus Walker</strong> is a safe, fast, all-in-one NVDA add-on for Microsoft Store <strong>WhatsApp Desktop (WebView2)</strong>. It detects the chat list and message list structurally across interface languages and text directions (including Gujarati, Marathi, Hindi, English, and RTL languages such as Arabic), keeps WhatsApp's native chat-list navigation and Enter key untouched, adds a full NVDA Settings panel, and includes automatic GitHub update notifications plus the phone-number login pairing code reader.</p>
+<h1>WhatsApp Focus Walker 0.9.4 (All-in-One Public Beta)</h1>
+<p><strong>WhatsApp Focus Walker</strong> is a safe, fast, all-in-one NVDA add-on for Microsoft Store <strong>WhatsApp Desktop (WebView2)</strong>. It detects the chat list and message list structurally across interface languages and text directions (including Gujarati, Marathi, Hindi, English, and RTL languages such as Arabic), unwraps nested <code>DesktopChildSiteBridge</code> and <code>Section</code> containers to real <code>Row</code> / <code>DataItem</code> / <code>ListItem</code> items, refreshes the cache asynchronously so keys never block, keeps WhatsApp's native chat-list navigation and Enter key untouched, adds a full NVDA Settings panel, and includes automatic GitHub update notifications plus the phone-number login pairing code reader.</p>
 
 <div class="note">
   <strong>Safe by Design:</strong> No Windows administrator rights, no WebView2 registry policy edits, and no JavaScript injection. Every key in Chrome, Edge, Notepad, File Explorer, and all other apps passes through completely untouched.
@@ -25,14 +25,14 @@
 <ul>
   <li><strong>NVDA:</strong> 2024.1 through 2026.3 (32-bit and 64-bit).</li>
   <li><strong>App:</strong> WhatsApp Desktop from the Microsoft Store (<code>WhatsApp.exe</code> / <code>WhatsApp.Root.exe</code> / WebView2).</li>
-  <li><strong>Install:</strong> Download <code>whatsAppFocusWalker-0.9.3.nvda-addon</code>, press <strong>Enter</strong> (or double-click), confirm installation, and restart NVDA.</li>
+  <li><strong>Install:</strong> Download <code>whatsAppFocusWalker-0.9.4.nvda-addon</code>, press <strong>Enter</strong> (or double-click), confirm installation, and restart NVDA.</li>
   <li><strong>Settings Panel (<em>NVDA Menu &gt; Preferences &gt; Settings &gt; WhatsApp Focus Walker</em>):</strong>
     <ul>
       <li><strong>When WhatsApp opens (also after opening a chat):</strong> <em>Do nothing</em> (default), <em>Focus the message edit box</em>, or <em>Open the full chat</em>.</li>
       <li><strong>Automatically check for updates:</strong> On by default (checks GitHub daily for new releases including betas; skips versions you marked skipped).</li>
       <li><strong>Check for updates now</strong> button: matches <code>Alt + Shift + U</code> and the NVDA Tools menu entry.</li>
       <li><strong>Show all chats in the chat list:</strong> On by default (never filters, hides, or reorders chats).</li>
-      <li><strong>Cache lifetime (seconds):</strong> 5 by default (range 1&ndash;120, typed values clamped, applied immediately on save with no restart). The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure.</li>
+      <li><strong>Cache lifetime (seconds):</strong> 5 by default (range 1&ndash;120, typed values clamped, applied immediately on save with no restart). The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired or cold, keys serve the previous entry immediately and refresh asynchronously in the background.</li>
     </ul>
   </li>
 </ul>
