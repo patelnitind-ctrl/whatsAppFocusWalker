@@ -343,6 +343,12 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				"kb:alt+shift+c",
 				"kb:alt+shift+v",
 				"kb:alt+shift+2",
+				"kb:alt+shift+6",
+				"kb:alt+3",
+				"kb:alt+u",
+				"kb:alt+m",
+				"kb:alt+0",
+				"kb:alt+shift+l",
 				"kb:control+c",
 			):
 				self.assertIsNone(self.plugin.getScript(FakeGesture(key)), f"Hijacked {key} in {app} ({title})")
@@ -550,8 +556,10 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertLess(elapsed, 0.2)
 		self.assertEqual(self.tree.m3_more.action_count, 1)
 		self.assertEqual(len(state["call_later"]), 1)
-		delay_ms, fn, args, kwargs = state["call_later"][0]
-		self.assertEqual(delay_ms, 450)
+		delay_ms, fn, args, kwargs = state["call_later"].pop(0)
+		self.assertEqual(delay_ms, 400)
+		# Remove Read more button to simulate real expansion finishing
+		self.tree.m3.children.remove(self.tree.m3_more)
 		fn(*args, **kwargs)
 		self.assertEqual(len(state["browseable"]), 1)
 
@@ -690,7 +698,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.7.0", text)
+				self.assertIn("WhatsApp Focus Walker 0.8.0", text)
 				self.assertIn("whatsapp.root", text)
 			finally:
 				for k, v in (("TEMP", old_temp), ("HOME", old_home), ("USERPROFILE", old_userprofile)):
@@ -795,6 +803,62 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(chan_btn.action_count, 1)
 		self.plugin.script_openCallsSection(FakeGesture("kb:alt+shift+5"))
 		self.assertEqual(calls_btn.action_count, 1)
+
+
+	def test_unread_message_and_next_unread_chat_and_ctrl_r_speak(self):
+		# 1. First unread message jumps past unread divider banner
+		divider = self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "1 unread message", app="whatsapp.root"))
+		unread_msg = self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "Rahul: New unread message!", app="whatsapp.root"))
+		self.plugin.script_firstUnreadMessage(FakeGesture("kb:alt+3"))
+		self.assertIs(self.plugin._container, unread_msg)
+		self.assertIn("First unread message", state["messages"][-1])
+
+		# 2. Next unread chat cycles across unread chats
+		self.tree.chat1.name = "Rahul, Hello, 10:15 AM, 2 unread messages"
+		self.tree.chat2.name = "Priya, Hi, 09:00 AM, 1 unread message"
+		state["focus"] = self.tree.chat1
+		self.plugin._reset()
+		self.plugin.script_nextUnreadChat(FakeGesture("kb:alt+u"))
+		self.assertIs(state["focus"], self.tree.chat2)
+		self.plugin.script_nextUnreadChat(FakeGesture("kb:alt+u"))
+		self.assertIs(state["focus"], self.tree.chat1)
+
+		# 3. Ctrl+R speaks complete message aloud (after expanding Read more), does NOT open window!
+		self.assertEqual(self.plugin.getScript(FakeGesture("kb:control+r")).__name__, "script_speakCompleteMessage")
+		state["browseable"].clear()
+		state["call_later"].clear()
+		state["focus"] = self.tree.m2
+		self.plugin._reset()
+		self.plugin.script_speakCompleteMessage(FakeGesture("kb:control+r"))
+		self.assertEqual(len(state["browseable"]), 0)
+		self.assertIn("lamba message", state["messages"][-1])
+
+		# Repeat last spoken aloud (Alt+Shift+L)
+		prev = state["messages"][-1]
+		state["messages"].clear()
+		self.plugin.script_repeatLastSpoken(FakeGesture("kb:alt+shift+l"))
+		self.assertEqual(state["messages"][-1], prev)
+
+		# Cleanup divider for other tests isn't needed (new tree per test)
+		_ = divider
+
+	def test_voice_record_focus_close_player_and_meta_ai(self):
+		rec_btn = self.tree.fg.add_child(FakeObj(FakeRole.BUTTON, "Record voice message", app="whatsapp.root"))
+		close_btn = self.tree.fg.add_child(FakeObj(FakeRole.BUTTON, "Close player", app="whatsapp.root"))
+		meta_btn = self.tree.fg.add_child(FakeObj(FakeRole.BUTTON, "Meta AI", app="whatsapp.root"))
+
+		# Alt+M focuses record button WITHOUT starting recording!
+		self.plugin.script_focusRecordVoice(FakeGesture("kb:alt+m"))
+		self.assertIs(state["focus"], rec_btn)
+		self.assertEqual(rec_btn.action_count, 0)
+
+		# Alt+0 closes open media player
+		self.plugin.script_closeMediaPlayer(FakeGesture("kb:alt+0"))
+		self.assertEqual(close_btn.action_count, 1)
+
+		# Alt+Shift+6 opens Meta AI
+		self.plugin.script_openMetaAISection(FakeGesture("kb:alt+shift+6"))
+		self.assertEqual(meta_btn.action_count, 1)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""WhatsApp Focus Walker 0.7.0 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.8.0 - an NVDA add-on for WhatsApp Desktop.
 
 Simple website-like navigation using just Arrow keys, Tab, Enter, Space, and Escape:
 - Down / Up Arrow: read chat list, or step through message parts (text, Play, Download,
@@ -105,7 +105,13 @@ DOWNLOAD_WORDS = ("download", "save", "डाउनलोड", "सेव", "स
 MENU_WORDS = ("menu", "options", "more", "context", "मेनू", "विकल्प", "और विकल्प")
 REACT_WORDS = ("react", "reaction", "add reaction", "emoji", "प्रतिक्रिया", "रिएक्ट", "इमोजी")
 SELECT_WORDS = ("select message", "select messages", "unselect", "deselect", "select", "चुनें", "सेलेक्ट", "चयन")
-READ_MORE_WORDS = ("read more", "अधिक पढ़ें", "और पढ़ें", "पूरा पढ़ें")
+READ_MORE_WORDS = (
+	"read more", "show more", "leer más", "ver más", "voir plus", "lire la suite",
+	"mehr lesen", "leia mais", "baca selengkapnya", "अधिक पढ़ें", "और पढ़ें", "पूरा पढ़ें",
+)
+UNREAD_WORDS = ("unread", "अपठित", "नए संदेश", "no leído", "não lida", "non lu", "ungelesen")
+RECORD_VOICE_WORDS = ("voice message", "record", "microphone", "ptt", "वॉइस संदेश", "रिकॉर्ड")
+CLOSE_PLAYER_WORDS = ("close player", "close audio", "close video", "close", "dismiss", "बंद करें")
 MESSAGE_FIELD_WORDS = ("message", "type a message", "संदेश", "मैसेज")
 PLAY_WORDS = ("play", "pause", "voice message", "audio", "चलाएं", "रोकें", "वॉइस")
 
@@ -132,6 +138,7 @@ SECTION_WORDS = {
 	"communities": ("communities", "समुदाय", "कम्युनिटी"),
 	"channels": ("channels", "चैनल"),
 	"calls": ("calls", "कॉल"),
+	"meta_ai": ("meta ai", "मेटा एआई"),
 }
 NAV_CONTROL_ROLES = ("BUTTON", "TOGGLEBUTTON", "TAB", "RADIOBUTTON", "LINK", "LISTITEM", "MENUITEM")
 
@@ -168,7 +175,7 @@ _USAGE_HINT_PATTERNS = (
 
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
-HELP_TEXT = """WhatsApp Focus Walker 0.7.0 - Quick Help Guide
+HELP_TEXT = """WhatsApp Focus Walker 0.8.0 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up Arrow:
@@ -184,7 +191,7 @@ HELP_TEXT = """WhatsApp Focus Walker 0.7.0 - Quick Help Guide
 - Enter / Space:
     In chat list: Enter opens the selected chat.
     On a control (Play, Download, Read more, link, button): activates it.
-    On plain message text: automatically expands Read more (if present) and opens the full message in a reading window.
+    On plain message text: automatically expands all Read more sections and opens the full message in a reading window.
     In message box: normal Enter (send) and Space.
 - Insert+Space (NVDA+Space) or Shift+Enter:
     Open the Context Menu / More Options (Reply, Forward, Star, Delete, Download, Mute, Pin, etc.).
@@ -196,31 +203,36 @@ HELP_TEXT = """WhatsApp Focus Walker 0.7.0 - Quick Help Guide
 - Escape:
     Close menus, dialogs, or reading windows. Inside messages, return to the chat list.
 
-=== Login & All-in-One Features (optional) ===
+=== Login, Unread & All-in-One Features (optional) ===
 - F12: Read the "Link with phone number" 8-character pairing code clearly character-by-character and copy it to the clipboard.
+- Alt+3: Jump to the first unread message in the open chat.
+- Alt+U: Jump to the next unread chat in the chat list.
+- Ctrl+R: Expand all Read more sections and speak the full message aloud directly.
+- F3 / Alt+Enter: Expand all Read more sections and open the full message in a Browse Mode reading window.
 - Alt+T: Read the current open chat title.
 - Alt+Shift+P: Toggle phone number filtering (hides cluttered unsaved international phone numbers).
+- Alt+Shift+L: Repeat the last spoken message aloud.
 - Alt+Shift+X: Open the last spoken message in a Browse Mode reading window for character/word review.
-- Alt+Shift+C: Focus the Voice Call button in the current chat (press Enter to call — prevents accidental dialing).
-- Alt+Shift+V: Focus the Video Call button in the current chat (press Enter to call).
-- Alt+Shift+1 / 2 / 3 / 4 / 5: Jump to Chats / Status (Updates) / Communities / Channels / Calls.
+- Alt+M: Safely focus the Voice Message / Microphone record button (press Enter to start recording).
+- Alt+0: Close an open audio/video player or dismiss a promo banner.
+- Alt+Shift+C / Alt+Shift+V: Safely focus the Voice / Video Call button (press Enter to call).
+- Alt+Shift+1 / 2 / 3 / 4 / 5 / 6: Jump to Chats / Status (Updates) / Communities / Channels / Calls / Meta AI.
 
 === More Optional Shortcuts ===
 - NVDA+Shift+Space / F5 / Alt+B: Toggle NVDA Browse Mode inside WhatsApp.
 - F1: Announce where you are (and mention pairing code if on the login screen).
 - F2 / Alt+D: Jump to the message input box.
-- F3 / Ctrl+R / Alt+Enter: Expand Read more and open the full message in a reading window.
 - F4 / Alt+Shift+R: Open the whole visible chat in a reading window.
 - F6 / Alt+1: Return to the chat list.
 - F7 / F8 / Alt+2: Previous / next message part or message.
 - F9: Activate the current part (Play, Download, Open).
 - F10: Download the message file and copy the file itself to the clipboard (paste with Ctrl+V).
-- Ctrl+C: Copy the current message text to the clipboard (when outside edit box with no selection).
-- Ctrl+Shift+Enter: Open Reactions picker (optional alias for Ctrl+Space).
-- Ctrl+Shift+S: Select or Unselect message (optional alias for Shift+Space).
+- Ctrl+C: Copy the current message text to the clipboard (outside edit box with no selection).
+- Ctrl+Shift+Enter: Open Reactions picker (alias for Ctrl+Space).
+- Ctrl+Shift+S: Select or Unselect message (alias for Shift+Space).
 - Ctrl+Shift+H: Toggle silencing repetitive WhatsApp usage hints.
 - Ctrl+F1 / Alt+Shift+H: Open this Help window.
-- F11: Write a diagnostic dump to Documents\\whatsapp-focus-dump.txt.
+- F11: Write a diagnostic dump to Documents\\whatsapp-focus-dump.txt (redacts login pairing codes).
 
 Press Escape to close this window."""
 
@@ -255,7 +267,7 @@ _SHORTCUT_GESTURES = {
 	"kb:f2": "messageField",
 	"kb:alt+d": "messageField",
 	"kb:f3": "readMessage",
-	"kb:control+r": "readMessage",
+	"kb:control+r": "speakCompleteMessage",
 	"kb:alt+enter": "readMessage",
 	"kb:alt+numpadenter": "readMessage",
 	"kb:f4": "readChat",
@@ -281,6 +293,12 @@ _SHORTCUT_GESTURES = {
 	"kb:alt+shift+3": "openCommunitiesSection",
 	"kb:alt+shift+4": "openChannelsSection",
 	"kb:alt+shift+5": "openCallsSection",
+	"kb:alt+shift+6": "openMetaAISection",
+	"kb:alt+3": "firstUnreadMessage",
+	"kb:alt+u": "nextUnreadChat",
+	"kb:alt+m": "focusRecordVoice",
+	"kb:alt+0": "closeMediaPlayer",
+	"kb:alt+shift+l": "repeatLastSpoken",
 	"kb:control+shift+h": "toggleHints",
 	"kb:control+f1": "showHelp",
 	"kb:alt+shift+h": "showHelp",
@@ -628,12 +646,32 @@ def classify_lists(foreground):
 	lists = find_lists(foreground)
 	if not lists:
 		return (None, []), (None, [])
+	msg_match = None
+	chat_match = None
+	for pair in lists:
+		label = (_name(pair[0]) + " " + _desc(pair[0])).lower()
+		if msg_match is None and any(w in label for w in ("message list", "messages", "संदेश सूची", "संदेश")):
+			msg_match = pair
+		elif chat_match is None and any(w in label for w in ("chat list", "chats", "conversations", "चैट सूची", "चैट")):
+			chat_match = pair
+	if msg_match is not None and chat_match is not None:
+		return msg_match, chat_match
 	if len(lists) == 1:
+		if msg_match is not None:
+			return msg_match, (None, [])
+		if chat_match is not None:
+			return (None, []), chat_match
 		node, kids = lists[0]
-		# Single visible list: shorter labels are chats, longer text entries are messages.
+		# Single visible list fallback: shorter labels are chats, longer text entries are messages.
 		if avg_name_len(kids) < 25:
 			return (None, []), (node, kids)
 		return (node, kids), (None, [])
+	if msg_match is not None:
+		others = [p for p in lists if p is not msg_match]
+		return msg_match, others[0]
+	if chat_match is not None:
+		others = [p for p in lists if p is not chat_match]
+		return others[0], chat_match
 	lists.sort(key=lambda item: avg_name_len(item[1]), reverse=True)
 	return lists[0], lists[1]
 
@@ -1481,22 +1519,34 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			speak_now(text)
 
-	def _delayed_read_expanded_message(self, fg, idx):
+	def _delayed_read_expanded_message(self, fg, idx, speak_only=False, rounds_left=3):
 		try:
 			_msg, kids = self._lists(fg, force=True)[0]
-			if 0 <= idx < len(kids):
-				self._open_message_window(fg, kids[idx])
-			elif kids:
-				self._open_message_window(fg, kids[-1])
+			container = kids[idx] if 0 <= idx < len(kids) else (kids[-1] if kids else None)
+			if container is None:
+				self._say("Message text not found.")
+				return
+			if rounds_left > 0:
+				more = find_button_by_words(container, READ_MORE_WORDS, max_depth=3, cap=80)
+				if more is not None:
+					try:
+						more.doAction()
+						core.callLater(400, self._delayed_read_expanded_message, fg, idx, speak_only, rounds_left - 1)
+						return
+					except Exception:
+						pass
+			if speak_only:
+				text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
+				self._say(text or "Message text not found.")
 			else:
-				speak_now("Message text not found.")
+				self._open_message_window(fg, container)
 		except Exception:
-			speak_now("Could not read the message.")
+			self._say("Could not read the message.")
 
-	def _read_or_expand_message(self, fg, container):
-		"""Expand 'Read more' automatically if present, then open Browse Mode reading window."""
+	def _read_or_expand_message(self, fg, container, speak_only=False):
+		"""Expand all 'Read more' sections automatically, then speak or open reading window."""
 		if container is None:
-			speak_now("No message found.")
+			self._say("No message found.")
 			return
 		_msg, kids = self._lists(fg)[0]
 		idx = -1
@@ -1508,11 +1558,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if more is not None:
 			try:
 				more.doAction()
-				core.callLater(450, self._delayed_read_expanded_message, fg, idx)
+				core.callLater(400, self._delayed_read_expanded_message, fg, idx, speak_only, 3)
 				return
 			except Exception:
 				pass
-		self._open_message_window(fg, container)
+		if speak_only:
+			text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
+			self._say(text or "Message text not found.")
+		else:
+			self._open_message_window(fg, container)
 
 	def _delayed_find_and_select(self, attempts_left=3):
 		try:
@@ -2478,6 +2532,153 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._open_section(fg, "calls", "Calls")
 
 	@script(
+		description="Jump to Meta AI (Alt+Shift+6)",
+		category=CATEGORY,
+	)
+	def script_openMetaAISection(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		self._open_section(fg, "meta_ai", "Meta AI")
+
+	@script(
+		description="Expand all Read more sections and speak the complete message aloud (Ctrl+R)",
+		category=CATEGORY,
+	)
+	def script_speakCompleteMessage(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		container = self._current_container(fg)
+		self._read_or_expand_message(fg, container, speak_only=True)
+
+	@script(
+		description="Repeat the last spoken message aloud (Alt+Shift+L)",
+		category=CATEGORY,
+	)
+	def script_repeatLastSpoken(self, gesture):
+		if not self._last_spoken:
+			speak_now("Nothing spoken yet by WhatsApp Focus Walker.")
+			return
+		speak_now(self._last_spoken)
+
+	@script(
+		description="Move to the first unread message in the open chat (Alt+3)",
+		category=CATEGORY,
+	)
+	def script_firstUnreadMessage(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		(_msg, kids), _chat = self._lists(fg, force=True)
+		if not kids:
+			self._say("No messages found. Open a chat first.")
+			return
+		target = None
+		for i, item in enumerate(kids):
+			combined = (_name(item) + " " + _desc(item)).lower()
+			if any(w in combined for w in UNREAD_WORDS):
+				# If this item is the unread divider banner itself, jump to the message right after it.
+				if i + 1 < len(kids) and len(_name(item)) <= 45:
+					target = kids[i + 1]
+				else:
+					target = item
+				break
+		if target is None:
+			self._say("No unread messages found in this chat.")
+			return
+		self._start_from(target, at_end=False, prefix="First unread message")
+
+	@script(
+		description="Jump to the next unread chat in the chat list (Alt+U)",
+		category=CATEGORY,
+	)
+	def script_nextUnreadChat(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		_msg, (chat_node, chat_kids) = self._lists(fg, force=True)
+		if chat_node is None or not chat_kids:
+			self._say("Chat list not found.")
+			return
+		unread_items = []
+		for item in chat_kids:
+			combined = (_name(item) + " " + _desc(item)).lower()
+			if any(w in combined for w in UNREAD_WORDS):
+				unread_items.append(item)
+		if not unread_items:
+			self._say("No unread chats found.")
+			return
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			focus = None
+		next_idx = 0
+		if focus is not None:
+			for i, item in enumerate(unread_items):
+				if same_element(item, focus):
+					next_idx = (i + 1) % len(unread_items)
+					break
+		target = unread_items[next_idx]
+		self._internal_focus = True
+		try:
+			target.setFocus()
+		except Exception:
+			self._say("Could not focus the unread chat.")
+			return
+		finally:
+			self._internal_focus = False
+		self._last_chat = target
+		self._reset()
+		self._say("Unread chat: %s" % (self._clean_label(_name(target)) or "item"))
+
+	@script(
+		description="Safely focus the Voice Message / Microphone record button (Alt+M)",
+		category=CATEGORY,
+	)
+	def script_focusRecordVoice(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		btn = find_control_by_words_roles(fg, RECORD_VOICE_WORDS, roles=("BUTTON", "TOGGLEBUTTON"))
+		if btn is None:
+			self._say("Voice record button not found. Open a chat first.")
+			return
+		self._internal_focus = True
+		try:
+			btn.setFocus()
+		except Exception:
+			pass
+		finally:
+			self._internal_focus = False
+		self._say("Voice record button focused. Press Enter to start recording.")
+
+	@script(
+		description="Close an open audio/video player or dismiss a promo banner (Alt+0)",
+		category=CATEGORY,
+	)
+	def script_closeMediaPlayer(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None:
+			return self._pass_through(gesture)
+		btn = find_control_by_words_roles(fg, CLOSE_PLAYER_WORDS, roles=("BUTTON",))
+		if btn is None:
+			self._say("No open player or close button found.")
+			return
+		self._internal_focus = True
+		try:
+			btn.setFocus()
+		except Exception:
+			pass
+		finally:
+			self._internal_focus = False
+		try:
+			btn.doAction()
+			self._say("Closed player.")
+		except Exception:
+			self._say("Focused close button. Press Enter.")
+
+	@script(
 		description="Say where you are (F1)",
 		category=CATEGORY,
 	)
@@ -2527,7 +2728,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_dump(self, gesture):
 		fg = self._whatsapp_window()
 		lines = []
-		lines.append("WhatsApp Focus Walker 0.7.0 diagnostic dump")
+		lines.append("WhatsApp Focus Walker 0.8.0 diagnostic dump")
 		lines.append("NVDA: %s" % (getattr(buildVersion, "version", "unknown") if buildVersion else "unknown"))
 		lines.append("Time: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
 		lines.append("Browse Mode active: %s" % gesture_is_browse_mode())
