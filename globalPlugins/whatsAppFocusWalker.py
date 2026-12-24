@@ -1,4 +1,19 @@
 # -*- coding: utf-8 -*-
+# WhatsApp Focus Walker - NVDA add-on for WhatsApp Desktop
+# Copyright (C) 2026 Nitin Bhai Patel
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License version 2 as
+# published by the Free Software Foundation.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program; if not, see <https://www.gnu.org/licenses/>.
+
 """WhatsApp Focus Walker 0.9.6 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
@@ -76,6 +91,20 @@ except Exception:  # pragma: no cover
 	settingsDialogs = None
 
 try:
+	import addonHandler
+except Exception:  # pragma: no cover
+	addonHandler = None
+
+if addonHandler is not None:
+	try:
+		addonHandler.initTranslation()
+	except Exception:
+		pass
+if "_" not in globals():
+	def _(text):
+		return text
+
+try:
 	import wx
 except Exception:  # pragma: no cover
 	wx = None
@@ -87,9 +116,12 @@ CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
 CACHE_TTL_MAX = 120
 OPEN_ACTION_CHOICES = (
-	("do_nothing", "Do nothing"),
-	("focus_edit", "Focus the message edit box"),
-	("open_chat", "Open the full chat"),
+	# Translators: Option label in settings for doing nothing when WhatsApp or a chat opens.
+	("do_nothing", _("Do nothing")),
+	# Translators: Option label in settings for focusing the message edit box when WhatsApp or a chat opens.
+	("focus_edit", _("Focus the message edit box")),
+	# Translators: Option label in settings for opening the full chat reading window when WhatsApp or a chat opens.
+	("open_chat", _("Open the full chat")),
 )
 OPEN_ACTION_VALUES = tuple(k for k, _label in OPEN_ACTION_CHOICES)
 CONF_SPEC = {
@@ -2301,19 +2333,23 @@ def describe_control_label(obj, controls=None):
 	if raw:
 		return raw
 	if role_is(obj, "SLIDER"):
-		return "Seek slider"
+		# Translators: Spoken label for an unnamed audio/video seek slider.
+		return _("Seek slider")
 	if controls:
 		has_slider = any(role_is(c, "SLIDER") for c in controls)
 		if has_slider and role_is(obj, "BUTTON", "TOGGLEBUTTON"):
 			try:
 				idx = controls.index(obj)
 				if idx == 0:
-					return "Play or Pause button"
+					# Translators: Spoken label for an unnamed voice message Play or Pause button.
+					return _("Play or Pause button")
 			except Exception:
 				pass
 		if controls and same_element(obj, controls[-1]) and role_is(obj, "BUTTON", "MENUBUTTON", "TOGGLEBUTTON"):
-			return "Message menu button"
-	return "Icon button"
+			# Translators: Spoken label for an unnamed message options menu button.
+			return _("Message menu button")
+	# Translators: Generic spoken label for an unnamed icon button.
+	return _("Icon button")
 
 
 def format_object_speech(obj, prefix="", controls=None, clean_hints=True, clean_phones=False):
@@ -2335,7 +2371,8 @@ def format_object_speech(obj, prefix="", controls=None, clean_hints=True, clean_
 	val = _value(obj)
 	if val and val != name:
 		parts.append(val)
-	return ", ".join(p for p in parts if p) or "Empty element"
+	# Translators: Spoken when a focused UI element has no name, description, role, or value.
+	return ", ".join(p for p in parts if p) or _("Empty element")
 
 
 def speak_now(text, cancel=False):
@@ -2857,7 +2894,8 @@ def _build_settings_panel_class():
 		title = CATEGORY
 
 		def makeSettings(self, settingsSizer):
-			ttl_help = (
+			# Translators: Help text in settings explaining the cache lifetime tradeoff.
+			ttl_help = _(
 				"The cache remembers the window's structure, and that structure changes "
 				"when a chat opens or the window changes, so a longer value makes keys "
 				"faster but leaves the add-on acting on stale structure."
@@ -2868,21 +2906,26 @@ def _build_settings_panel_class():
 				helper = gui_helper.BoxSizerHelper(self, sizer=settingsSizer)
 				choices = [label for _val, label in OPEN_ACTION_CHOICES]
 				self._openActionChoice = helper.addLabeledControl(
-					"When WhatsApp &opens (also after opening a chat):",
+					# Translators: Label for the setting controlling focus after WhatsApp or a chat opens.
+					_("When WhatsApp &opens (also after opening a chat):"),
 					wx.Choice,
 					choices=choices,
 				)
 				self._autoUpdateCheck = helper.addItem(
-					wx.CheckBox(self, label="&Automatically check for updates")
+					# Translators: Checkbox label in settings to enable daily automatic update checks.
+					wx.CheckBox(self, label=_("&Automatically check for updates"))
 				)
 				self._checkNowBtn = helper.addItem(
-					wx.Button(self, label="&Check for updates now")
+					# Translators: Button label in settings to trigger an immediate update check.
+					wx.Button(self, label=_("&Check for updates now"))
 				)
 				self._showAllChatsCheck = helper.addItem(
-					wx.CheckBox(self, label="&Show all chats in the chat list")
+					# Translators: Checkbox label in settings ensuring all chats remain visible in the chat list.
+					wx.CheckBox(self, label=_("&Show all chats in the chat list"))
 				)
 				self._cacheTtlSpin = helper.addLabeledControl(
-					"Cache &lifetime (seconds):",
+					# Translators: Label for the spin control setting cache lifetime in seconds.
+					_("Cache &lifetime (seconds):"),
 					wx.SpinCtrl,
 					min=CACHE_TTL_MIN,
 					max=CACHE_TTL_MAX,
@@ -2892,18 +2935,23 @@ def _build_settings_panel_class():
 			else:
 				lbl = wx.StaticText(
 					self,
-					label="When WhatsApp &opens (also after opening a chat):",
+					# Translators: Label for the setting controlling focus after WhatsApp or a chat opens.
+					label=_("When WhatsApp &opens (also after opening a chat):"),
 				)
 				choices = [label for _val, label in OPEN_ACTION_CHOICES]
 				self._openActionChoice = wx.Choice(self, choices=choices)
 				self._autoUpdateCheck = wx.CheckBox(
-					self, label="&Automatically check for updates"
+					# Translators: Checkbox label in settings to enable daily automatic update checks.
+					self, label=_("&Automatically check for updates")
 				)
-				self._checkNowBtn = wx.Button(self, label="&Check for updates now")
+				# Translators: Button label in settings to trigger an immediate update check.
+				self._checkNowBtn = wx.Button(self, label=_("&Check for updates now"))
 				self._showAllChatsCheck = wx.CheckBox(
-					self, label="&Show all chats in the chat list"
+					# Translators: Checkbox label in settings ensuring all chats remain visible in the chat list.
+					self, label=_("&Show all chats in the chat list")
 				)
-				ttl_lbl = wx.StaticText(self, label="Cache &lifetime (seconds):")
+				# Translators: Label for the spin control setting cache lifetime in seconds.
+				ttl_lbl = wx.StaticText(self, label=_("Cache &lifetime (seconds):"))
 				self._cacheTtlSpin = wx.SpinCtrl(
 					self,
 					min=CACHE_TTL_MIN,
@@ -2937,7 +2985,8 @@ def _build_settings_panel_class():
 			if plugin is not None:
 				plugin.start_update_check(manual=True)
 			else:
-				speak_now("WhatsApp Focus Walker is not active.")
+				# Translators: Spoken when Check for updates is clicked while the add-on is inactive.
+				speak_now(_("WhatsApp Focus Walker is not active."))
 
 		def onSave(self):
 			sel = self._openActionChoice.GetSelection()
@@ -3062,8 +3111,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			tools_menu = gui.mainFrame.sysTrayIcon.toolsMenu
 			item = tools_menu.Append(
 				wx.ID_ANY,
-				"Check for &WhatsApp Focus Walker updates...",
-				"Check GitHub for a newer version of WhatsApp Focus Walker",
+				# Translators: Menu item in NVDA Tools menu to check for add-on updates.
+				_("Check for &WhatsApp Focus Walker updates..."),
+				# Translators: Status/tooltip description for the update-check menu item in NVDA Tools menu.
+				_("Check GitHub for a newer version of WhatsApp Focus Walker"),
 			)
 			gui.mainFrame.sysTrayIcon.Bind(wx.EVT_MENU, self._on_menu_check_updates, item)
 			self._update_menu_item = item
@@ -3500,9 +3551,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		finally:
 			self._internal_focus = False
 
-	def _start_from(self, message, at_end=False, prefix="Message", msg_list_node=None):
+	def _start_from(self, message, at_end=False, prefix=None, msg_list_node=None):
+		if prefix is None:
+			# Translators: Default announcement prefix when moving to a message.
+			prefix = _("Message")
 		if message is None:
-			speak_now("No message found. Open a chat with Enter first.")
+			# Translators: Spoken when no message is available because no chat is open.
+			speak_now(_("No message found. Open a chat with Enter first."))
 			return False
 		self._container = message
 		if msg_list_node is not None:
@@ -3518,7 +3573,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._sync_to_stop(stop, focus_control=True, stop_key=skey, known_focusable=sfocus, stop_idx=self._index)
 		label = prefix
 		if self._index > 0:
-			label = "%s, %d of %d" % (prefix, self._index + 1, len(self._stops))
+			# Translators: Position announcement for a part inside a message (e.g. "Message, 2 of 4").
+			label = _("{prefix}, {current} of {total}").format(
+				prefix=prefix, current=self._index + 1, total=len(self._stops)
+			)
 		self._speak_stop(stop, prefix=label, controls=self._stops[1:])
 		return True
 
@@ -3564,10 +3622,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _focus_unread_or_latest(self, kids, msg_list_node=None):
 		if not kids:
-			speak_now("No messages found yet.")
+			# Translators: Spoken when entering an open chat that has no visible messages yet.
+			speak_now(_("No messages found yet."))
 			return False
 		target, is_unread = find_first_unread_message(kids)
-		prefix = "First unread message" if is_unread else "Message"
+		if is_unread:
+			# Translators: Announcement prefix when focusing the first unread message.
+			prefix = _("First unread message")
+		else:
+			# Translators: Announcement prefix when focusing a message.
+			prefix = _("Message")
 		return self._start_from(target, at_end=False, prefix=prefix, msg_list_node=msg_list_node)
 
 	def _apply_open_action(self, fg, token=None):
@@ -3596,13 +3660,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if t:
 				lines.append(t)
 		if not lines:
-			speak_now("Could not find chat messages. Press F11 to create a diagnostic dump.")
+			# Translators: Spoken when the full chat reading window cannot find any messages.
+			speak_now(_("Could not find chat messages. Press F11 to create a diagnostic dump."))
 			return False
 		try:
-			ui.browseableMessage("\n\n".join(lines), "WhatsApp chat", isHtml=False)
+			# Translators: Title of the Browse Mode reading window showing the full visible chat.
+			ui.browseableMessage("\n\n".join(lines), _("WhatsApp chat"), isHtml=False)
 			return True
 		except Exception:
-			speak_now("Could not open the chat reading window.")
+			# Translators: Spoken when opening the chat reading window fails.
+			speak_now(_("Could not open the chat reading window."))
 			return False
 
 	def _poll_opened_chat(self, fg, token, prev_title, prev_last_key, prev_count, attempts_left):
@@ -3650,7 +3717,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _focus_chat_row_verified(self, target, announce_prefix=""):
 		"""Move focus to a chat row, read focus back, retry once if needed, never lie."""
 		if target is None:
-			speak_now("Chat row not found.")
+			# Translators: Spoken when the target chat row cannot be located.
+			speak_now(_("Chat row not found."))
 			return False
 		actual = None
 		landed = False
@@ -3670,16 +3738,21 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				landed = True
 				break
 		if not landed:
-			speak_now("Could not focus that chat row.")
+			# Translators: Spoken when keyboard focus fails to land on the intended chat row after retry.
+			speak_now(_("Could not focus that chat row."))
 			return False
 		self._last_chat = actual
 		self._reset()
 		self._chat_row_cache.clear()
 		name = self._clean_label(_name(actual))
 		if announce_prefix:
-			speak_now("%s, %s" % (announce_prefix, name or "item"))
+			# Translators: Fallback label for an unnamed item in the chat list.
+			item_name = name or _("item")
+			# Translators: Spoken when a chat row is focused with a prefix (e.g. "Chat list, Rahul").
+			speak_now(_("{prefix}, {name}").format(prefix=announce_prefix, name=item_name))
 		else:
-			speak_now(name or "Chat item")
+			# Translators: Fallback spoken text for an unnamed chat list entry.
+			speak_now(name or _("Chat item"))
 		return True
 
 	def _current_container(self, fg):
@@ -3768,16 +3841,21 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				skey = self._stop_keys[self._index] if self._index < len(self._stop_keys) else None
 				sfocus = self._stop_focusable[self._index] if self._index < len(self._stop_focusable) else None
 				self._sync_to_stop(stop, stop_key=skey, known_focusable=sfocus, stop_idx=self._index)
-				self._speak_stop(stop, prefix="%d of %d" % (self._index + 1, len(self._stops)), controls=self._stops[1:])
+				# Translators: Position announcement when stepping through parts of a message.
+				pos_prefix = _("{current} of {total}").format(current=self._index + 1, total=len(self._stops))
+				self._speak_stop(stop, prefix=pos_prefix, controls=self._stops[1:])
 				return True
 			if not cross_message:
-				speak_now("Last part of this message. Press Down Arrow for the next message.")
+				# Translators: Spoken when pressing Right Arrow on the last part of a message.
+				speak_now(_("Last part of this message. Press Down Arrow for the next message."))
 				return True
 			nxt = next_message_after(self._container, forward=True)
 			if nxt is None:
-				speak_now("End of chat messages.")
+				# Translators: Spoken when stepping past the last message in a chat.
+				speak_now(_("End of chat messages."))
 				return True
-			return self._start_from(nxt, at_end=False, prefix="Next message")
+			# Translators: Announcement prefix when moving forward to the next message.
+			return self._start_from(nxt, at_end=False, prefix=_("Next message"))
 
 		# Backward
 		if self._index > 0:
@@ -3786,7 +3864,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			skey = self._stop_keys[self._index] if self._index < len(self._stop_keys) else None
 			sfocus = self._stop_focusable[self._index] if self._index < len(self._stop_focusable) else None
 			self._sync_to_stop(stop, stop_key=skey, known_focusable=sfocus, stop_idx=self._index)
-			prefix = "Message" if self._index == 0 else "%d of %d" % (self._index + 1, len(self._stops))
+			if self._index == 0:
+				# Translators: Announcement prefix when returning to the main body of a message.
+				prefix = _("Message")
+			else:
+				# Translators: Position announcement when stepping backward through parts of a message.
+				prefix = _("{current} of {total}").format(current=self._index + 1, total=len(self._stops))
 			self._speak_stop(stop, prefix=prefix, controls=self._stops[1:])
 			return True
 
@@ -3795,16 +3878,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 		prev = next_message_after(self._container, forward=False)
 		if prev is None:
-			speak_now("First message in chat.")
+			# Translators: Spoken when stepping before the first visible message in a chat.
+			speak_now(_("First message in chat."))
 			return True
-		return self._start_from(prev, at_end=True, prefix="Previous message")
+		# Translators: Announcement prefix when moving backward to the previous message.
+		return self._start_from(prev, at_end=True, prefix=_("Previous message"))
 
-	def _go_to_chat_list(self, fg, announce_prefix="Chat list"):
+	def _go_to_chat_list(self, fg, announce_prefix=None):
+		if announce_prefix is None:
+			# Translators: Announcement prefix when moving focus back to the chat list.
+			announce_prefix = _("Chat list")
 		self._open_poll_token += 1
 		_msg, chat = self._lists(fg)
 		chat_node, chat_kids = chat
 		if chat_node is None or not chat_kids:
-			speak_now("Chat list not found.")
+			# Translators: Spoken when the chat list cannot be found.
+			speak_now(_("Chat list not found."))
 			return False
 		try:
 			focus = api.getFocusObject()
@@ -3813,7 +3902,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if focus is not None and is_ancestor_of(chat_node, focus, max_hops=16):
 			self._reset()
 			name = self._clean_label(_name(focus))
-			speak_now("%s, %s" % (announce_prefix, name or "item"))
+			# Translators: Fallback label for an unnamed item in the chat list.
+			item_name = name or _("item")
+			# Translators: Spoken when focus is already in the chat list.
+			speak_now(_("{prefix}, {name}").format(prefix=announce_prefix, name=item_name))
 			return True
 		target = selected_child(chat_kids)
 		if target is None:
@@ -3831,33 +3923,40 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _enter_messages(self, fg, prefer_unread=True):
 		msg_node, kids = self._lists(fg)[0]
 		if not kids:
-			speak_now("Open a chat with Enter first.")
+			# Translators: Spoken when trying to enter messages with no chat open.
+			speak_now(_("Open a chat with Enter first."))
 			return False
 		if prefer_unread:
 			return self._focus_unread_or_latest(kids, msg_list_node=msg_node)
-		return self._start_from(kids[-1], at_end=False, prefix="Message", msg_list_node=msg_node)
+		# Translators: Announcement prefix when entering a chat at the latest message.
+		return self._start_from(kids[-1], at_end=False, prefix=_("Message"), msg_list_node=msg_node)
 
 	def _focus_message_field(self, fg):
 		field = find_editable(fg)
 		if field is None:
-			speak_now("Message input box not found.")
+			# Translators: Spoken when the message input edit box cannot be found.
+			speak_now(_("Message input box not found."))
 			return False
 		try:
 			field.setFocus()
 			self._reset()
-			speak_now("Message box")
+			# Translators: Spoken when focus moves to the chat message input box.
+			speak_now(_("Message box"))
 			return True
 		except Exception:
-			speak_now("Could not focus the message input box.")
+			# Translators: Spoken when focusing the message input box raises an error.
+			speak_now(_("Could not focus the message input box."))
 			return False
 
 	def _open_message_window(self, fg, container):
 		text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
 		if not text:
-			speak_now("Message text not found. Press F11 to create a diagnostic dump.")
+			# Translators: Spoken when no text could be extracted from a message.
+			speak_now(_("Message text not found. Press F11 to create a diagnostic dump."))
 			return
 		try:
-			ui.browseableMessage(text, "Message", isHtml=False)
+			# Translators: Title of the Browse Mode reading window showing a single message.
+			ui.browseableMessage(text, _("Message"), isHtml=False)
 		except Exception:
 			speak_now(text)
 
@@ -3912,13 +4011,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					return
 				if speak_only:
 					if initial_text:
-						self._say(f"{initial_text}. Could not expand. Reading what is shown.")
+						# Translators: Spoken when Read more could not expand; reads the visible preview text.
+						self._say(_("{text}. Could not expand. Reading what is shown.").format(text=initial_text))
 					else:
-						self._say("Could not expand. Reading what is shown.")
+						# Translators: Spoken when Read more could not expand and no preview text is available.
+						self._say(_("Could not expand. Reading what is shown."))
 				elif container_hint is not None:
 					self._open_message_window(fg, container_hint)
 				else:
-					self._say("Could not expand. Reading what is shown.")
+					# Translators: Spoken when Read more could not expand.
+					self._say(_("Could not expand. Reading what is shown."))
 				return
 
 			cur_text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
@@ -3957,28 +4059,34 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if unexpanded:
 				if speak_only:
 					if best_text:
-						self._say(f"{best_text}. Could not expand. Reading what is shown.")
+						# Translators: Spoken when Read more could not expand; reads the visible message text.
+						self._say(_("{text}. Could not expand. Reading what is shown.").format(text=best_text))
 					else:
-						self._say("Could not expand. Reading what is shown.")
+						# Translators: Spoken when Read more could not expand and no text was found.
+						self._say(_("Could not expand. Reading what is shown."))
 				else:
 					self._open_message_window(fg, container)
 				return
 
 			if speak_only:
-				self._say(best_text or "Message text not found.")
+				# Translators: Spoken when no text could be read from the expanded message.
+				self._say(best_text or _("Message text not found."))
 			else:
 				self._open_message_window(fg, container)
 		except Exception as e:
 			if initial_text and speak_only:
-				self._say(f"{initial_text}. Could not expand. Reading what is shown.")
+				# Translators: Spoken when an error occurs while expanding a message; reads what was already shown.
+				self._say(_("{text}. Could not expand. Reading what is shown.").format(text=initial_text))
 			else:
-				self._say(f"Could not read the message: {type(e).__name__}.")
+				# Translators: Spoken when reading a message raises an unexpected error.
+				self._say(_("Could not read the message: {error}.").format(error=type(e).__name__))
 
 	def _read_or_expand_message(self, fg, container, speak_only=False):
 		"""Expand all 'Read more' sections automatically, then speak or open reading window."""
 		try:
 			if container is None:
-				self._say("No message found.")
+				# Translators: Spoken when trying to read or expand a message with none found.
+				self._say(_("No message found."))
 				return
 			initial_text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
 			target_key = element_key(container)
@@ -4000,11 +4108,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				)
 				return
 			if speak_only:
-				self._say(initial_text or "Message text not found.")
+				# Translators: Spoken when the focused message has no readable text.
+				self._say(initial_text or _("Message text not found."))
 			else:
 				self._open_message_window(fg, container)
 		except Exception as e:
-			self._say(f"Could not read the message: {type(e).__name__}.")
+			# Translators: Spoken when reading or expanding a message raises an error.
+			self._say(_("Could not read the message: {error}.").format(error=type(e).__name__))
 
 	def _delayed_find_and_select(self, attempts_left=3):
 		try:
@@ -4016,7 +4126,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if attempts_left > 1:
 				core.callLater(300, self._delayed_find_and_select, attempts_left - 1)
 				return
-			speak_now("Select option not found. If the menu opened, choose Select manually.")
+			# Translators: Spoken when the Select option cannot be found in the opened message menu.
+			speak_now(_("Select option not found. If the menu opened, choose Select manually."))
 			return
 		self._internal_focus = True
 		try:
@@ -4027,9 +4138,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._internal_focus = False
 		try:
 			button.doAction()
-			speak_now("Selection mode enabled. Use Down/Up Arrow and Shift+Space to select or unselect more messages.")
+			# Translators: Spoken when multi-select mode for messages is turned on.
+			speak_now(_("Selection mode enabled. Use Down/Up Arrow and Shift+Space to select or unselect more messages."))
 		except Exception:
-			speak_now("Focused Select option. Press Enter.")
+			# Translators: Spoken when the Select menu item is focused but could not be activated automatically.
+			speak_now(_("Focused Select option. Press Enter."))
 
 	def _delayed_find_and_react(self, attempts_left=3):
 		try:
@@ -4042,9 +4155,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				core.callLater(300, self._delayed_find_and_react, attempts_left - 1)
 				return
 			if _send_key("control+alt+r"):
-				speak_now("Opened reactions shortcut.")
+				# Translators: Spoken after falling back to WhatsApp's native reactions shortcut.
+				speak_now(_("Opened reactions shortcut."))
 			else:
-				speak_now("Reaction option not found. If the menu opened, choose React manually.")
+				# Translators: Spoken when the React option cannot be found in the opened message menu.
+				speak_now(_("Reaction option not found. If the menu opened, choose React manually."))
 			return
 		self._internal_focus = True
 		try:
@@ -4055,9 +4170,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._internal_focus = False
 		try:
 			button.doAction()
-			speak_now("Opened reactions.")
+			# Translators: Spoken when the emoji reactions picker opens.
+			speak_now(_("Opened reactions."))
 		except Exception:
-			speak_now("Focused reaction button. Press Enter.")
+			# Translators: Spoken when the React button is focused but could not be activated automatically.
+			speak_now(_("Focused reaction button. Press Enter."))
 
 	def _open_context_menu_for(self, target, is_chat=False, gesture=None, allow_shift_f10_fallback=True):
 		if target is not None:
@@ -4078,7 +4195,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					self._internal_focus = False
 				try:
 					menu_btn.doAction()
-					speak_now("Opened menu.")
+					# Translators: Spoken when a chat or message context menu is opened.
+					speak_now(_("Opened menu."))
 					return True
 				except Exception:
 					pass
@@ -4091,7 +4209,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			finally:
 				self._internal_focus = False
 		if allow_shift_f10_fallback and _send_key("shift+f10"):
-			speak_now("Opened menu.")
+			# Translators: Spoken when a context menu is opened via Shift+F10 fallback.
+			speak_now(_("Opened menu."))
 			return True
 		if gesture is not None:
 			self._pass_through(gesture)
@@ -4107,7 +4226,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if attempts_left > 1:
 				core.callLater(300, self._delayed_find_and_download, before, folder, attempts_left - 1)
 				return
-			speak_now("Download option not found. If the menu opened, choose Download, or press F11 for a dump.")
+			# Translators: Spoken when the Download menu option cannot be found.
+			speak_now(_("Download option not found. If the menu opened, choose Download, or press F11 for a dump."))
 			return
 		self._trigger_download(button, before, folder)
 
@@ -4119,9 +4239,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			button.doAction()
 		except Exception:
-			speak_now("Could not activate the Download button.")
+			# Translators: Spoken when clicking the Download button fails.
+			speak_now(_("Could not activate the Download button."))
 			return
-		speak_now("Download started, waiting for the file.")
+		# Translators: Spoken when a file download has been triggered.
+		speak_now(_("Download started, waiting for the file."))
 		self._thread = threading.Thread(target=self._wait_for_file, args=(before, folder), daemon=True)
 		self._thread.start()
 
@@ -4131,7 +4253,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			core.callLater(
 				0,
 				ui.message,
-				"No new file detected. If WhatsApp opened a Save dialog, choose a location and press Enter.",
+				# Translators: Spoken when no newly downloaded file appeared in the Downloads folder.
+				_("No new file detected. If WhatsApp opened a Save dialog, choose a location and press Enter."),
 			)
 			return
 		ok = copy_paths_to_clipboard([found])
@@ -4140,13 +4263,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			core.callLater(
 				0,
 				ui.message,
-				"Copied %s to the clipboard. Press Ctrl+V in a folder, email, or chat to paste it." % name,
+				# Translators: Spoken when a downloaded file is copied to the Windows clipboard.
+				_("Copied {name} to the clipboard. Press Ctrl+V in a folder, email, or chat to paste it.").format(name=name),
 			)
 		else:
 			core.callLater(
 				0,
 				ui.message,
-				"%s was downloaded to Downloads, but could not be placed on the clipboard." % name,
+				# Translators: Spoken when a file downloaded successfully but copying it to the clipboard failed.
+				_("{name} was downloaded to Downloads, but could not be placed on the clipboard.").format(name=name),
 			)
 
 	def _is_play_control(self, obj):
@@ -4198,7 +4323,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			after = self._playback_snapshot(obj, container)
 			if after != before:
-				speak_now("Playing.")
+				# Translators: Spoken only after a voice message control's state confirms playback started.
+				speak_now(_("Playing."))
 				return
 			if step == 1:
 				core.callLater(800, self._verify_playback_step, obj, container, before, 2)
@@ -4207,13 +4333,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				_click_object_screen_center(obj)
 				core.callLater(400, self._verify_playback_step, obj, container, before, 3)
 				return
-			speak_now("Could not start playback. Press Enter on Play, or open the message menu and choose Play.")
+			# Translators: Spoken when voice message playback did not start after activation and screen click fallback.
+			speak_now(_("Could not start playback. Press Enter on Play, or open the message menu and choose Play."))
 		except Exception:
-			speak_now("Could not start playback. Press Enter on Play, or open the message menu and choose Play.")
+			# Translators: Spoken when checking voice message playback state raises an error.
+			speak_now(_("Could not start playback. Press Enter on Play, or open the message menu and choose Play."))
 
 	def _activate_obj(self, obj, gesture=None, open_text_fallback=False):
 		if obj is None:
-			speak_now("Move to a message or button first.")
+			# Translators: Spoken when trying to activate with no message or control focused.
+			speak_now(_("Move to a message or button first."))
 			return
 		if not role_is(obj, *CONTROL_ROLES) and open_text_fallback:
 			fg = self._whatsapp_window()
@@ -4240,14 +4369,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			obj.doAction()
 			label = describe_control_label(obj, controls=self._stops[1:] if self._stops else None)
-			speak_now("Activated %s." % label)
+			# Translators: Spoken after activating a non-playback control such as Download or a link.
+			speak_now(_("Activated {label}.").format(label=label))
 			return
 		except Exception:
 			pass
 		if gesture is not None:
 			self._pass_through(gesture)
 		else:
-			speak_now("Focused %s. Press Enter." % describe_control_label(obj))
+			# Translators: Spoken when a control was focused but could not be activated automatically.
+			speak_now(_("Focused {label}. Press Enter.").format(label=describe_control_label(obj)))
 
 	# ------------------------------------------------------------ events
 
@@ -4521,7 +4652,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		container = self._current_container(fg)
 		if container is None:
-			speak_now("No message found.")
+			# Translators: Spoken when trying to open reactions with no message found.
+			speak_now(_("No message found."))
 			return
 		# 1. Direct React button inside the message bubble.
 		react_btn = find_button_by_words(container, REACT_WORDS, max_depth=4, cap=300)
@@ -4535,7 +4667,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._internal_focus = False
 			try:
 				react_btn.doAction()
-				speak_now("Opened reactions.")
+				# Translators: Spoken when the emoji reactions picker opens.
+				speak_now(_("Opened reactions."))
 				return
 			except Exception:
 				pass
@@ -4569,9 +4702,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		finally:
 			self._internal_focus = False
 		if _send_key("control+alt+r"):
-			speak_now("Opened reactions shortcut.")
+			# Translators: Spoken after falling back to WhatsApp's native reactions shortcut.
+			speak_now(_("Opened reactions shortcut."))
 		else:
-			speak_now("Reaction option not found.")
+			# Translators: Spoken when no reactions option could be found.
+			speak_now(_("Reaction option not found."))
 
 	@script(
 		description="Shift+Space / Ctrl+Shift+S: select or unselect the current message",
@@ -4589,7 +4724,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		container = self._current_container(fg)
 		if container is None:
-			speak_now("No message found.")
+			# Translators: Spoken when trying to select a message with none found.
+			speak_now(_("No message found."))
 			return
 		# 1. If WhatsApp multi-select mode is already active, toggle this message's checkbox.
 		checkbox = find_checkbox(container)
@@ -4604,7 +4740,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._internal_focus = False
 			try:
 				checkbox.doAction()
-				speak_now("Message unselected." if was_checked else "Message selected.")
+				if was_checked:
+					# Translators: Spoken after unselecting a message in multi-select mode.
+					speak_now(_("Message unselected."))
+				else:
+					# Translators: Spoken after selecting a message in multi-select mode.
+					speak_now(_("Message selected."))
 				return
 			except Exception:
 				self._pass_through(gesture)
@@ -4621,7 +4762,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._internal_focus = False
 			try:
 				select_btn.doAction()
-				speak_now("Selection mode enabled.")
+				# Translators: Spoken when message multi-select mode is enabled.
+				speak_now(_("Selection mode enabled."))
 				return
 			except Exception:
 				pass
@@ -4657,7 +4799,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if _send_key("shift+f10"):
 			core.callLater(400, self._delayed_find_and_select, 3)
 		else:
-			speak_now("Select option not found.")
+			# Translators: Spoken when the Select option cannot be found.
+			speak_now(_("Select option not found."))
 
 	@script(
 		description="Tab: move cleanly from chat list to messages to message input box",
@@ -4769,7 +4912,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if fg is None:
 			return self._pass_through(gesture)
 		if self._in_chat_list(fg):
-			speak_now("In chat list. Press Enter to open a chat.")
+			# Translators: Spoken when pressing F7 while focus is in the chat list.
+			speak_now(_("In chat list. Press Enter to open a chat."))
 			return
 		self._step(fg, forward=False, cross_message=True)
 
@@ -4799,7 +4943,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		else:
 			obj = self._current_container(fg)
 		if obj is None:
-			speak_now("Move to a message with Down Arrow or F8 first.")
+			# Translators: Spoken when pressing F9 without a focused message or control.
+			speak_now(_("Move to a message with Down Arrow or F8 first."))
 			return
 		self._activate_obj(obj, gesture=None, open_text_fallback=False)
 
@@ -4828,9 +4973,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except Exception:
 			ok = False
 		if ok:
-			speak_now("Message text copied.")
+			# Translators: Spoken after copying the current message text to the clipboard.
+			speak_now(_("Message text copied."))
 		else:
-			speak_now("Could not copy message text.")
+			# Translators: Spoken when copying message text to the clipboard fails.
+			speak_now(_("Could not copy message text."))
 
 	@script(
 		description="Download and copy the message's file to the clipboard (F10)",
@@ -4843,11 +4990,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return self._pass_through(gesture)
 			container = self._current_container(fg)
 			if container is None:
-				speak_now("Move to a message first, then press F10.")
+				# Translators: Spoken when F10 is pressed with no message focused.
+				speak_now(_("Move to a message first, then press F10."))
 				return
 			before, folder = snapshot_downloads()
 			if not folder:
-				speak_now("Downloads folder not found.")
+				# Translators: Spoken when the Windows Downloads folder cannot be located.
+				speak_now(_("Downloads folder not found."))
 				return
 			button = find_button_by_words(container, DOWNLOAD_WORDS)
 			if button is not None:
@@ -4861,13 +5010,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				if buttons:
 					menu = buttons[-1]
 			if menu is None:
-				speak_now("Download button not found. Open the message menu and choose Download, or press F11 for a dump.")
+				# Translators: Spoken when no Download button or message menu button can be found.
+				speak_now(_("Download button not found. Open the message menu and choose Download, or press F11 for a dump."))
 				return
 			try:
 				menu.setFocus()
 				menu.doAction()
 			except Exception:
-				speak_now("Could not open the message menu.")
+				# Translators: Spoken when opening the message menu to find Download fails.
+				speak_now(_("Could not open the message menu."))
 				return
 			core.callLater(450, self._delayed_find_and_download, before, folder, 3)
 
@@ -4916,17 +5067,21 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			focus = None
 		ti = getattr(focus, "treeInterceptor", None) if focus is not None else None
 		if ti is None:
-			speak_now("Browse Mode is not available in this window. Focus Mode already lets you navigate with Arrows, Enter, Space, and Tab.")
+			# Translators: Spoken when Browse Mode is unavailable in the current WhatsApp window.
+			speak_now(_("Browse Mode is not available in this window. Focus Mode already lets you navigate with Arrows, Enter, Space, and Tab."))
 			return
 		try:
 			ti.passThrough = not bool(ti.passThrough)
 			if ti.passThrough:
-				speak_now("Focus Mode enabled. Navigate with Arrows, Enter, Space, and Tab.")
+				# Translators: Spoken after switching from Browse Mode to Focus Mode.
+				speak_now(_("Focus Mode enabled. Navigate with Arrows, Enter, Space, and Tab."))
 			else:
 				self._reset()
-				speak_now("Browse Mode enabled. Navigate like a standard web page.")
+				# Translators: Spoken after switching from Focus Mode to Browse Mode.
+				speak_now(_("Browse Mode enabled. Navigate like a standard web page."))
 		except Exception:
-			speak_now("Press F5 or NVDA+Shift+Space to toggle Browse Mode.")
+			# Translators: Spoken when toggling Browse Mode fails.
+			speak_now(_("Press F5 or NVDA+Shift+Space to toggle Browse Mode."))
 
 	@script(
 		description="Toggle silencing repetitive WhatsApp usage hints (Ctrl+Shift+H)",
@@ -4935,9 +5090,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_toggleHints(self, gesture):
 		self._silence_hints = not self._silence_hints
 		if self._silence_hints:
-			speak_now("Repetitive usage hints muted.")
+			# Translators: Spoken when silencing repetitive WhatsApp usage hints is turned on.
+			speak_now(_("Repetitive usage hints muted."))
 		else:
-			speak_now("Repetitive usage hints restored.")
+			# Translators: Spoken when silencing repetitive WhatsApp usage hints is turned off.
+			speak_now(_("Repetitive usage hints restored."))
 
 	@script(
 		description="Open simple help guide in a reading window (Ctrl+F1 / Alt+Shift+H)",
@@ -4945,14 +5102,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	)
 	def script_showHelp(self, gesture):
 		try:
-			ui.browseableMessage(HELP_TEXT, "WhatsApp Focus Walker Help", isHtml=False)
+			# Translators: Title of the built-in help guide reading window.
+			ui.browseableMessage(HELP_TEXT, _("WhatsApp Focus Walker Help"), isHtml=False)
 		except Exception:
-			speak_now("Could not open the Help window.")
+			# Translators: Spoken when opening the help reading window fails.
+			speak_now(_("Could not open the Help window."))
 
 	def _focus_call_control(self, fg, words, label):
 		btn = find_control_by_words_roles(fg, words, roles=("BUTTON", "TOGGLEBUTTON", "MENUBUTTON"))
 		if btn is None:
-			self._say("%s button not found. Open a chat first." % label)
+			# Translators: Spoken when the voice or video call button cannot be found.
+			self._say(_("{label} button not found. Open a chat first.").format(label=label))
 			return
 		self._internal_focus = True
 		try:
@@ -4961,16 +5121,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			pass
 		finally:
 			self._internal_focus = False
-		self._say("%s button focused. Press Enter to start the call." % label)
+		# Translators: Spoken after safely focusing the voice or video call button without dialing.
+		self._say(_("{label} button focused. Press Enter to start the call.").format(label=label))
 
 	def _open_section(self, fg, section_key, label):
 		if section_key == "chats":
-			if self._go_to_chat_list(fg, announce_prefix="Chats"):
+			# Translators: Announcement prefix for the Chats section.
+			if self._go_to_chat_list(fg, announce_prefix=_("Chats")):
 				return
 		words = SECTION_WORDS.get(section_key, ())
 		btn = find_control_by_words_roles(fg, words, roles=NAV_CONTROL_ROLES)
 		if btn is None:
-			self._say("%s section not found." % label)
+			# Translators: Spoken when a WhatsApp navigation section button cannot be found.
+			self._say(_("{label} section not found.").format(label=label))
 			return
 		self._internal_focus = True
 		try:
@@ -4983,9 +5146,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			btn.doAction()
 			self._invalidate_cache()
 			self._reset()
-			self._say("Opened %s." % label)
+			# Translators: Spoken after opening a WhatsApp section such as Status or Calls.
+			self._say(_("Opened {label}.").format(label=label))
 		except Exception:
-			self._say("Focused %s. Press Enter." % label)
+			# Translators: Spoken when a WhatsApp section button was focused but could not be opened automatically.
+			self._say(_("Focused {label}. Press Enter.").format(label=label))
 
 	@script(
 		description="Read WhatsApp 'Link with phone number' pairing code character-by-character and copy it (F12)",
@@ -4997,7 +5162,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		code = find_link_code(fg)
 		if not code:
-			self._say("No WhatsApp phone-link code found on this screen. Open Link with phone number first, then press F12.")
+			# Translators: Spoken when F12 is pressed and no phone-number login pairing code is visible.
+			self._say(_("No WhatsApp phone-link code found on this screen. Open Link with phone number first, then press F12."))
 			return
 		spoken_code = format_link_code_speech(code)
 		copied = False
@@ -5005,8 +5171,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			copied = bool(api.copyToClip(code))
 		except Exception:
 			copied = False
-		suffix = " Copied to clipboard." if copied else ""
-		self._say("Link code: %s.%s" % (spoken_code, suffix))
+		if copied:
+			# Translators: Spoken after reading and copying the phone-number login pairing code.
+			self._say(_("Link code: {code}. Copied to clipboard.").format(code=spoken_code))
+		else:
+			# Translators: Spoken after reading the phone-number login pairing code without copying.
+			self._say(_("Link code: {code}.").format(code=spoken_code))
 
 	@script(
 		description="Read the current open chat title (Alt+T)",
@@ -5020,13 +5190,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		cands = header_candidates(fg, msg_node, msg_kids)
 		if cands:
 			title = self._clean_label(cands[0])
-			self._say("Chat: %s" % title)
+			# Translators: Spoken when announcing the title of the open chat.
+			self._say(_("Chat: {title}").format(title=title))
 			return
 		wtitle = clean_window_title(_name(fg))
 		if wtitle:
-			self._say("Chat: %s" % self._clean_label(wtitle))
+			# Translators: Spoken when announcing the title of the open chat from the window title.
+			self._say(_("Chat: {title}").format(title=self._clean_label(wtitle)))
 			return
-		self._say("No open chat title found.")
+		# Translators: Spoken when no open chat title can be detected.
+		self._say(_("No open chat title found."))
 
 	@script(
 		description="Toggle filtering unsaved international phone numbers from speech (Alt+Shift+P)",
@@ -5035,9 +5208,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def script_togglePhoneFilter(self, gesture):
 		self._filter_phones = not self._filter_phones
 		if self._filter_phones:
-			self._say("Phone number filter enabled.")
+			# Translators: Spoken when filtering phone numbers from speech is enabled.
+			self._say(_("Phone number filter enabled."))
 		else:
-			self._say("Phone number filter disabled.")
+			# Translators: Spoken when filtering phone numbers from speech is disabled.
+			self._say(_("Phone number filter disabled."))
 
 	@script(
 		description="Open the last spoken message in a Browse Mode reading window (Alt+Shift+X)",
@@ -5045,10 +5220,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	)
 	def script_reviewLastSpoken(self, gesture):
 		if not self._last_spoken:
-			speak_now("Nothing spoken yet by WhatsApp Focus Walker.")
+			# Translators: Spoken when requesting to review or repeat text before anything has been spoken.
+			speak_now(_("Nothing spoken yet by WhatsApp Focus Walker."))
 			return
 		try:
-			ui.browseableMessage(self._last_spoken, "Last spoken text", isHtml=False)
+			# Translators: Title of the reading window showing the last spoken message.
+			ui.browseableMessage(self._last_spoken, _("Last spoken text"), isHtml=False)
 		except Exception:
 			speak_now(self._last_spoken)
 
@@ -5060,7 +5237,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		self._focus_call_control(fg, VOICE_CALL_WORDS, "Voice call")
+		# Translators: Label for the Voice Call button in a chat.
+		self._focus_call_control(fg, VOICE_CALL_WORDS, _("Voice call"))
 
 	@script(
 		description="Focus the Video Call button in the current chat without dialing (Alt+Shift+V)",
@@ -5070,7 +5248,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		self._focus_call_control(fg, VIDEO_CALL_WORDS, "Video call")
+		# Translators: Label for the Video Call button in a chat.
+		self._focus_call_control(fg, VIDEO_CALL_WORDS, _("Video call"))
 
 	@script(
 		description="Jump to Chats (Alt+Shift+1)",
@@ -5080,7 +5259,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		self._open_section(fg, "chats", "Chats")
+		# Translators: Name of the Chats section in WhatsApp.
+		self._open_section(fg, "chats", _("Chats"))
 
 	@script(
 		description="Jump to Status / Updates (Alt+Shift+2)",
@@ -5090,7 +5270,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		self._open_section(fg, "status", "Status / Updates")
+		# Translators: Name of the Status / Updates section in WhatsApp.
+		self._open_section(fg, "status", _("Status / Updates"))
 
 	@script(
 		description="Jump to Communities (Alt+Shift+3)",
@@ -5100,7 +5281,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		self._open_section(fg, "communities", "Communities")
+		# Translators: Name of the Communities section in WhatsApp.
+		self._open_section(fg, "communities", _("Communities"))
 
 	@script(
 		description="Jump to Channels (Alt+Shift+4)",
@@ -5110,7 +5292,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		self._open_section(fg, "channels", "Channels")
+		# Translators: Name of the Channels section in WhatsApp.
+		self._open_section(fg, "channels", _("Channels"))
 
 	@script(
 		description="Jump to Calls (Alt+Shift+5)",
@@ -5120,7 +5303,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		self._open_section(fg, "calls", "Calls")
+		# Translators: Name of the Calls section in WhatsApp.
+		self._open_section(fg, "calls", _("Calls"))
 
 	@script(
 		description="Jump to Meta AI (Alt+Shift+6)",
@@ -5130,7 +5314,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		self._open_section(fg, "meta_ai", "Meta AI")
+		# Translators: Name of the Meta AI section in WhatsApp.
+		self._open_section(fg, "meta_ai", _("Meta AI"))
 
 	@script(
 		description="Expand all Read more sections and speak the complete message aloud (Ctrl+R)",
@@ -5144,7 +5329,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			container = self._current_container(fg)
 			self._read_or_expand_message(fg, container, speak_only=True)
 		except Exception as e:
-			speak_now(f"Could not read the message: {type(e).__name__}.")
+			# Translators: Spoken when reading the complete message raises an error.
+			speak_now(_("Could not read the message: {error}.").format(error=type(e).__name__))
 
 	@script(
 		description="Repeat the last spoken message aloud (Alt+Shift+L)",
@@ -5152,7 +5338,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	)
 	def script_repeatLastSpoken(self, gesture):
 		if not self._last_spoken:
-			speak_now("Nothing spoken yet by WhatsApp Focus Walker.")
+			# Translators: Spoken when repeating text before anything has been spoken.
+			speak_now(_("Nothing spoken yet by WhatsApp Focus Walker."))
 			return
 		speak_now(self._last_spoken)
 
@@ -5166,13 +5353,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		(_msg, kids), _chat = self._lists(fg)
 		if not kids:
-			self._say("No messages found. Open a chat first.")
+			# Translators: Spoken when jumping to unread messages with no chat open.
+			self._say(_("No messages found. Open a chat first."))
 			return
 		target, is_unread = find_first_unread_message(kids)
 		if not is_unread or target is None:
-			self._say("No unread messages found in this chat.")
+			# Translators: Spoken when the open chat contains no unread messages.
+			self._say(_("No unread messages found in this chat."))
 			return
-		self._start_from(target, at_end=False, prefix="First unread message")
+		# Translators: Announcement prefix when jumping to the first unread message.
+		self._start_from(target, at_end=False, prefix=_("First unread message"))
 
 	@script(
 		description="Jump to the next unread chat in the chat list (Alt+U)",
@@ -5184,7 +5374,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		_msg, (chat_node, chat_kids) = self._lists(fg)
 		if chat_node is None or not chat_kids:
-			self._say("Chat list not found.")
+			# Translators: Spoken when the chat list cannot be found.
+			self._say(_("Chat list not found."))
 			return
 		unread_items = []
 		for item in chat_kids:
@@ -5192,7 +5383,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if any(w in combined for w in UNREAD_WORDS):
 				unread_items.append(item)
 		if not unread_items:
-			self._say("No unread chats found.")
+			# Translators: Spoken when no unread chats are found in the chat list.
+			self._say(_("No unread chats found."))
 			return
 		try:
 			focus = api.getFocusObject()
@@ -5205,7 +5397,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					next_idx = (i + 1) % len(unread_items)
 					break
 		target = unread_items[next_idx]
-		self._focus_chat_row_verified(target, announce_prefix="Unread chat")
+		# Translators: Announcement prefix when jumping to the next unread chat.
+		self._focus_chat_row_verified(target, announce_prefix=_("Unread chat"))
 
 	@script(
 		description="Safely focus the Voice Message / Microphone record button (Alt+M)",
@@ -5217,7 +5410,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		btn = find_control_by_words_roles(fg, RECORD_VOICE_WORDS, roles=("BUTTON", "TOGGLEBUTTON"))
 		if btn is None:
-			self._say("Voice record button not found. Open a chat first.")
+			# Translators: Spoken when the voice message record button cannot be found.
+			self._say(_("Voice record button not found. Open a chat first."))
 			return
 		self._internal_focus = True
 		try:
@@ -5226,7 +5420,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			pass
 		finally:
 			self._internal_focus = False
-		self._say("Voice record button focused. Press Enter to start recording.")
+		# Translators: Spoken after focusing the voice message record button without starting recording.
+		self._say(_("Voice record button focused. Press Enter to start recording."))
 
 	@script(
 		description="Close an open audio/video player or dismiss a promo banner (Alt+0)",
@@ -5238,7 +5433,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		btn = find_control_by_words_roles(fg, CLOSE_PLAYER_WORDS, roles=("BUTTON",))
 		if btn is None:
-			self._say("No open player or close button found.")
+			# Translators: Spoken when no open media player close button is found.
+			self._say(_("No open player or close button found."))
 			return
 		self._internal_focus = True
 		try:
@@ -5249,9 +5445,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._internal_focus = False
 		try:
 			btn.doAction()
-			self._say("Closed player.")
+			# Translators: Spoken after closing an open audio or video player.
+			self._say(_("Closed player."))
 		except Exception:
-			self._say("Focused close button. Press Enter.")
+			# Translators: Spoken when the close player button is focused but not activated automatically.
+			self._say(_("Focused close button. Press Enter."))
 
 	# ------------------------------------------------------------ auto-update
 
@@ -5271,10 +5469,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return
 		if self._update_thread is not None and self._update_thread.is_alive():
 			if manual:
-				speak_now("Checking for updates.")
+				# Translators: Spoken when the user starts a manual update check while one is already running.
+				speak_now(_("Checking for updates."))
 			return
 		if manual:
-			speak_now("Checking for updates.")
+			# Translators: Spoken immediately when a manual update check starts.
+			speak_now(_("Checking for updates."))
 		self._update_thread = threading.Thread(
 			target=self._update_worker,
 			args=(manual,),
@@ -5303,7 +5503,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._last_update_remote_tag = ""
 			self._last_update_error = err or "Unknown error"
 			if manual:
-				msg = f"Could not check for updates: {self._last_update_error}."
+				# Translators: Spoken when checking for updates fails; includes the HTTP status or exception name.
+				msg = _("Could not check for updates: {error}.").format(error=self._last_update_error)
 				core.callLater(0, speak_now, msg)
 			return
 		state_data = load_update_state()
@@ -5319,7 +5520,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				core.callLater(
 					0,
 					speak_now,
-					f"You are up to date, version {ADDON_VERSION}.",
+					# Translators: Spoken when the installed add-on version is already up to date.
+					_("You are up to date, version {version}.").format(version=ADDON_VERSION),
 				)
 			return
 		self._last_update_result = "update_available"
@@ -5329,7 +5531,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		core.callLater(0, self._show_update_notification, release, manual)
 
 	def _download_and_open_update(self, release):
-		speak_now(f"Downloading WhatsApp Focus Walker {release.get('version', '')}.")
+		# Translators: Spoken when starting download of a newer add-on version.
+		speak_now(_("Downloading WhatsApp Focus Walker {version}.").format(version=release.get("version", "")))
 
 		def _worker():
 			path = download_addon_file(
@@ -5347,7 +5550,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				core.callLater(
 					0,
 					speak_now,
-					"Direct download failed. Opened the GitHub release page in your browser.",
+					# Translators: Spoken when downloading the update fails and the browser release page is opened.
+					_("Direct download failed. Opened the GitHub release page in your browser."),
 				)
 				return
 			opened = False
@@ -5361,13 +5565,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				core.callLater(
 					0,
 					speak_now,
-					f"Downloaded {os.path.basename(path)} and opened the NVDA installer. Confirm installation and restart NVDA.",
+					# Translators: Spoken after downloading an update and launching NVDA's installer.
+					_("Downloaded {filename} and opened the NVDA installer. Confirm installation and restart NVDA.").format(
+						filename=os.path.basename(path)
+					),
 				)
 			else:
 				core.callLater(
 					0,
 					speak_now,
-					f"Downloaded update to {path}. Open it in File Explorer to install.",
+					# Translators: Spoken when the update downloaded successfully but could not be opened automatically.
+					_("Downloaded update to {path}. Open it in File Explorer to install.").format(path=path),
 				)
 
 		threading.Thread(target=_worker, daemon=True).start()
@@ -5375,27 +5583,43 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _show_update_notification(self, release, manual=False):
 		if self._terminated:
 			return
-		ver = release.get("version", "new version")
+		# Translators: Fallback label when a new release version string is missing.
+		ver = release.get("version", _("new version"))
 		if self._update_dialog_open:
 			if manual:
-				speak_now(f"New version {ver} is available, you have {ADDON_VERSION}.")
+				# Translators: Spoken when a manual check finds a newer version while the update dialog is already open.
+				speak_now(_("New version {new_version} is available, you have {current_version}.").format(
+					new_version=ver, current_version=ADDON_VERSION
+				))
 			return
-		notes = release.get("notes") or "See the GitHub release page for full release notes."
+		# Translators: Fallback release notes text shown when GitHub release notes are empty.
+		notes = release.get("notes") or _("See the GitHub release page for full release notes.")
 		release_url = release.get("release_url") or GITHUB_RELEASES_PAGE
 		has_direct = bool(release.get("asset_name")) and str(release.get("download_url", "")).lower().endswith(".nvda-addon")
-		speak_now(f"New version {ver} is available, you have {ADDON_VERSION}.")
+		# Translators: Spoken when a newer add-on version is found on GitHub.
+		speak_now(_("New version {new_version} is available, you have {current_version}.").format(
+			new_version=ver, current_version=ADDON_VERSION
+		))
 
 		if wx is None or gui is None:
-			msg = (
-				f"WhatsApp Focus Walker update available!\n\n"
-				f"Installed version: {ADDON_VERSION}\n"
-				f"New version: {ver}\n"
-				f"Download link: {release.get('download_url') or release_url}\n"
-				f"Release page: {release_url}\n\n"
-				f"{notes}"
+			# Translators: Text shown in a browseable message when an update is available without wx dialogs.
+			msg = _(
+				"WhatsApp Focus Walker update available!\n\n"
+				"Installed version: {current_version}\n"
+				"New version: {new_version}\n"
+				"Download link: {download_url}\n"
+				"Release page: {release_url}\n\n"
+				"{notes}"
+			).format(
+				current_version=ADDON_VERSION,
+				new_version=ver,
+				download_url=release.get("download_url") or release_url,
+				release_url=release_url,
+				notes=notes,
 			)
 			try:
-				ui.browseableMessage(msg, f"WhatsApp Focus Walker Update ({ver})", isHtml=False)
+				# Translators: Title of the fallback browseable message showing an available update.
+				ui.browseableMessage(msg, _("WhatsApp Focus Walker Update ({version})").format(version=ver), isHtml=False)
 			except Exception:
 				speak_now(msg)
 			return
@@ -5403,16 +5627,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._update_dialog_open = True
 		try:
 			parent = getattr(gui, "mainFrame", None)
-			dlg = wx.Dialog(parent, title=f"WhatsApp Focus Walker Update Available ({ver})")
+			# Translators: Title of the dialog announcing a newer add-on release.
+			dlg = wx.Dialog(parent, title=_("WhatsApp Focus Walker Update Available ({version})").format(version=ver))
 			sizer = wx.BoxSizer(wx.VERTICAL)
 			intro = wx.StaticText(
 				dlg,
-				label=(
-					f"A new version of WhatsApp Focus Walker is available.\n\n"
-					f"Installed version: {ADDON_VERSION}\n"
-					f"New version: {ver}\n\n"
-					f"What's new:"
-				),
+				# Translators: Introductory text inside the update available dialog.
+				label=_(
+					"A new version of WhatsApp Focus Walker is available.\n\n"
+					"Installed version: {current_version}\n"
+					"New version: {new_version}\n\n"
+					"What's new:"
+				).format(current_version=ADDON_VERSION, new_version=ver),
 			)
 			sizer.Add(intro, 0, wx.ALL | wx.EXPAND, 12)
 			notes_ctrl = wx.TextCtrl(
@@ -5424,12 +5650,20 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			sizer.Add(notes_ctrl, 1, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 12)
 
 			btn_row = wx.BoxSizer(wx.HORIZONTAL)
-			dl_label = "&Download && Install" if has_direct else "&Open Download Page"
+			if has_direct:
+				# Translators: Primary button in update dialog to download and install the .nvda-addon file.
+				dl_label = _("&Download && Install")
+			else:
+				# Translators: Primary button in update dialog to open the download page when no direct asset exists.
+				dl_label = _("&Open Download Page")
 			btn_download = wx.Button(dlg, wx.ID_YES, dl_label)
 			btn_download.SetDefault()
-			btn_page = wx.Button(dlg, wx.ID_ANY, "Open &Release Page")
-			btn_skip = wx.Button(dlg, wx.ID_NO, "&Skip This Version")
-			btn_later = wx.Button(dlg, wx.ID_CANCEL, "&Later")
+			# Translators: Button in update dialog to open the GitHub release page.
+			btn_page = wx.Button(dlg, wx.ID_ANY, _("Open &Release Page"))
+			# Translators: Button in update dialog to skip automatic notifications for this version.
+			btn_skip = wx.Button(dlg, wx.ID_NO, _("&Skip This Version"))
+			# Translators: Button in update dialog to dismiss the dialog until later.
+			btn_later = wx.Button(dlg, wx.ID_CANCEL, _("&Later"))
 			btn_row.Add(btn_download, 0, wx.RIGHT, 6)
 			btn_row.Add(btn_page, 0, wx.RIGHT, 6)
 			btn_row.Add(btn_skip, 0, wx.RIGHT, 6)
@@ -5479,7 +5713,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				data = load_update_state()
 				data["skipped_version"] = ver
 				save_update_state(data)
-				speak_now(f"Skipped version {ver}. You can check again anytime from NVDA Tools menu or Alt+Shift+U.")
+				# Translators: Spoken after the user skips notifications for an update version.
+				speak_now(_("Skipped version {version}. You can check again anytime from NVDA Tools menu or Alt+Shift+U.").format(version=ver))
 		except Exception:
 			pass
 		finally:
@@ -5505,9 +5740,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if title:
 			parts.append(title)
 		if gesture_is_browse_mode():
-			parts.append("Browser Mode (Browse Mode)")
+			# Translators: Part of F1 location report when NVDA Browse Mode is active.
+			parts.append(_("Browser Mode (Browse Mode)"))
 		elif self._in_chat_list(fg):
-			parts.append("chat list")
+			# Translators: Part of F1 location report when focus is in the chat list.
+			parts.append(_("chat list"))
 			try:
 				focus = api.getFocusObject()
 				name = _name(focus)
@@ -5518,7 +5755,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			except Exception:
 				pass
 		elif self._stops and 0 <= self._index < len(self._stops):
-			parts.append("%d of %d" % (self._index + 1, len(self._stops)))
+			# Translators: Position announcement inside a message for F1 location report.
+			parts.append(_("{current} of {total}").format(current=self._index + 1, total=len(self._stops)))
 			parts.append(
 				describe_control_label(self._stops[self._index], controls=self._stops[1:])
 				if role_is(self._stops[self._index], *CONTROL_ROLES)
@@ -5527,12 +5765,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		else:
 			container = self._current_container(fg)
 			if container is not None:
-				parts.append("message")
+				# Translators: Part of F1 location report when focus is on a message.
+				parts.append(_("message"))
 				n = _name(container)
 				parts.append(strip_usage_hints(n) if self._silence_hints else n)
 		link_code = find_link_code(fg)
 		if link_code:
-			parts.append("Link code visible: %s. Press F12 to repeat and copy" % format_link_code_speech(link_code))
+			# Translators: Part of F1 location report when a WhatsApp phone-link code is visible.
+			parts.append(_("Link code visible: {code}. Press F12 to repeat and copy").format(
+				code=format_link_code_speech(link_code)
+			))
 		self._say(", ".join(p for p in parts if p) or "WhatsApp")
 
 	@script(
@@ -5589,7 +5831,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		lines.append("")
 		lines.append("== Focus chain ==")
 		cur = focus
-		for _ in range(12):
+		for _i in range(12):
 			if cur is None:
 				break
 			lines.append(self._describe(cur))
@@ -5614,9 +5856,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			dump_text = dump_text.replace(link_code.replace("-", ""), "[REDACTED-CODE]")
 		path = self._write_dump(dump_text)
 		if path:
-			speak_now("Diagnostic dump saved to: %s" % path)
+			# Translators: Spoken after writing the diagnostic dump file.
+			speak_now(_("Diagnostic dump saved to: {path}").format(path=path))
 		else:
-			speak_now("Could not write the diagnostic dump.")
+			# Translators: Spoken when writing the diagnostic dump file fails.
+			speak_now(_("Could not write the diagnostic dump."))
 
 	def _describe(self, obj):
 		if obj is None:
