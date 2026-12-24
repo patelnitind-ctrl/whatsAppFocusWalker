@@ -744,7 +744,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.6", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.7", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
 				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
@@ -1680,19 +1680,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			{"tag_name": "v9.9.9-beta", "draft": True, "prerelease": True, "assets": []},
 			{"tag_name": "v0.9.4-beta", "draft": False, "prerelease": True, "assets": []},
 			{
-				"tag_name": "v0.9.7-beta",
+				"tag_name": "v0.9.8-beta",
 				"draft": False,
 				"prerelease": True,
-				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.7-beta",
+				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.8-beta",
 				"assets": [{
-					"name": "whatsAppFocusWalker-0.9.7.nvda-addon",
-					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.7-beta/whatsAppFocusWalker-0.9.7.nvda-addon",
+					"name": "whatsAppFocusWalker-0.9.8.nvda-addon",
+					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.8-beta/whatsAppFocusWalker-0.9.8.nvda-addon",
 				}],
 			},
 		]
 		rel = mod.parse_release_payload(payload)
 		self.assertIsNotNone(rel)
-		self.assertEqual(rel["version"], "v0.9.7-beta")
+		self.assertEqual(rel["version"], "v0.9.8-beta")
 
 		# Detailed fetch retries once on network error, falls back to /latest, and reports errors cleanly.
 		orig_fetch_json = mod._fetch_release_json
@@ -1706,7 +1706,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 
 			mod._fetch_release_json = _flaky
 			got, err = mod.fetch_latest_release_detailed(retry_delay=0.0)
-			self.assertEqual(got["version"], "v0.9.7-beta")
+			self.assertEqual(got["version"], "v0.9.8-beta")
 			self.assertEqual(err, "")
 			self.assertEqual(calls[0], mod.GITHUB_RELEASES_API)
 			self.assertEqual(calls[2], mod.GITHUB_LATEST_RELEASE_API)
@@ -1763,8 +1763,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.plugin._update_dialog_open = False
-				self.assertTrue(any(f"New version v0.9.7-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
-				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.7-beta")
+				self.assertTrue(any(f"New version v0.9.8-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.8-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -1808,14 +1808,14 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			fn(*args, **kw)
 		self.assertEqual(
 			state["messages"],
-			["Could not start playback. Press Enter on Play, or open the message menu and choose Play."],
+			["Could not start playback. Press Enter on the Play button, or open the message menu and choose Play."],
 		)
 
-		# 3. Download controls keep their immediate "Activated ..." wording untouched.
+		# 3. Non-playback controls never say standalone "Activated".
 		dl_btn = FakeObj(FakeRole.BUTTON, "Download", app="whatsapp.root")
 		state["messages"].clear()
 		self.plugin._activate_obj(dl_btn)
-		self.assertEqual(state["messages"], ["Activated Download."])
+		self.assertEqual(state["messages"], ["Pressed Download."])
 
 	def test_ctrl_r_read_more_key_lookup_retries_and_fallback(self):
 		# Message shifts position in msg_list while Read more is clicked, succeeds on 2nd retry!
@@ -1968,6 +1968,112 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 
 		self.assertNotEqual(before, after)
 		self.assertIn("0:03", repr(after))
+
+	def test_f9_uses_real_focus_and_reports_could_not_start_when_slider_stuck(self):
+		# Stale stop list points to message text, NOT the focused "Play voice message" button.
+		msg = self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "Rahul: Voice message 0:15, 10:10 AM", app="whatsapp.root"))
+		play_btn = msg.add_child(FakeObj(FakeRole.BUTTON, "Play voice message", app="whatsapp.root", location=(420, 300, 460, 340)))
+		slider = msg.add_child(FakeObj(FakeRole.SLIDER, "Seek", value="0:00", app="whatsapp.root"))
+		self.plugin._container = msg
+		self.plugin._stops = [msg, play_btn, slider]
+		self.plugin._index = 0
+
+		state["fg"] = self.tree.fg
+		state["focus"] = play_btn
+		state["messages"].clear()
+		state["call_later"].clear()
+		self.plugin.script_activate(FakeGesture("kb:f9"))
+		self.assertEqual(play_btn.action_count, 1)
+		self.assertEqual(msg.action_count, 0)
+		delays = []
+		while state["call_later"]:
+			d, fn, args, kw = state["call_later"].pop(0)
+			delays.append(d)
+			fn(*args, **kw)
+		self.assertEqual(delays[:2], [400, 800])
+		self.assertEqual(len(state["messages"]), 1)
+		self.assertIn("Could not start playback", state["messages"][0])
+		self.assertIn("Press Enter on the Play button", state["messages"][0])
+		self.assertNotIn("Activated", state["messages"][0])
+
+	def test_f9_finds_play_button_in_focused_message_and_says_playing_when_slider_moves(self):
+		msg = self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "Rahul: Voice message 0:15, 10:10 AM", app="whatsapp.root"))
+		text_node = msg.add_child(FakeObj(FakeRole.STATICTEXT, "Voice message 0:15", app="whatsapp.root"))
+		play_btn = msg.add_child(FakeObj(FakeRole.BUTTON, "Play voice message", app="whatsapp.root"))
+		slider = msg.add_child(FakeObj(FakeRole.SLIDER, "Seek", value="0:00", app="whatsapp.root"))
+
+		def _start_audio():
+			play_btn.action_count += 1
+			slider.value = "0:02"
+
+		play_btn.doAction = _start_audio
+		# Stale stop list points elsewhere (to m1) — F9 must ignore it!
+		self.plugin._stops = [self.tree.m1]
+		self.plugin._index = 0
+		state["fg"] = self.tree.fg
+		state["focus"] = text_node
+		state["messages"].clear()
+		state["call_later"].clear()
+		self.plugin.script_activate(FakeGesture("kb:f9"))
+		self.assertEqual(play_btn.action_count, 1)
+		self.assertEqual(self.tree.m1.action_count, 0)
+		self.assertEqual(state["messages"], [])
+		while state["call_later"]:
+			_d, fn, args, kw = state["call_later"].pop(0)
+			fn(*args, **kw)
+		self.assertEqual(state["messages"], ["Playing."])
+
+	def test_ctrl_r_waits_for_text_growth_even_after_read_more_disappears(self):
+		# 1. Read more disappears immediately on click, full text arrives on 2nd poll -> speaks full text.
+		m_async = FakeObj(FakeRole.ROW, "Rahul: Short teaser..., 10:12 AM", app="whatsapp.root")
+		more_btn = m_async.add_child(FakeObj(FakeRole.BUTTON, "Read more", app="whatsapp.root"))
+		def _hide_button():
+			if more_btn in m_async.children:
+				m_async.children.remove(more_btn)
+		more_btn.doAction = _hide_button
+		self.tree.msg_list.children = [m_async]
+		m_async.parent = self.tree.msg_list
+		self.plugin._invalidate_cache()
+		state["fg"] = self.tree.fg
+		state["focus"] = m_async
+		state["messages"].clear()
+		state["call_later"].clear()
+
+		self.plugin.script_speakCompleteMessage(FakeGesture("kb:control+r"))
+		# Poll 1: button gone, text still unchanged -> must retry instead of reading short teaser!
+		_d, fn, args, kw = state["call_later"].pop(0)
+		fn(*args, **kw)
+		self.assertEqual(state["messages"], [])
+		self.assertEqual(len(state["call_later"]), 1)
+
+		# Now expanded text arrives before poll 2 -> speaks full expanded text!
+		m_async.name = "Rahul: Short teaser... with complete expanded body text, 10:12 AM"
+		while state["call_later"]:
+			_d, fn, args, kw = state["call_later"].pop(0)
+			fn(*args, **kw)
+		self.assertEqual(len(state["messages"]), 1)
+		self.assertIn("complete expanded body text", state["messages"][0])
+
+		# 2. If Read more disappears and text NEVER grows after 3 retries -> reads shown text + failure notice.
+		m_stuck = FakeObj(FakeRole.ROW, "Rahul: Truncated text only, 10:14 AM", app="whatsapp.root")
+		more2 = m_stuck.add_child(FakeObj(FakeRole.BUTTON, "Read more", app="whatsapp.root"))
+		more2.doAction = lambda: m_stuck.children.remove(more2) if more2 in m_stuck.children else None
+		self.tree.msg_list.children = [m_stuck]
+		m_stuck.parent = self.tree.msg_list
+		self.plugin._invalidate_cache()
+		state["focus"] = m_stuck
+		state["messages"].clear()
+		state["call_later"].clear()
+		self.plugin.script_speakCompleteMessage(FakeGesture("kb:control+r"))
+		polls = 0
+		while state["call_later"]:
+			_d, fn, args, kw = state["call_later"].pop(0)
+			fn(*args, **kw)
+			polls += 1
+		self.assertGreaterEqual(polls, 3)
+		self.assertEqual(len(state["messages"]), 1)
+		self.assertIn("Truncated text only", state["messages"][0])
+		self.assertIn("Could not expand. Reading what is shown.", state["messages"][0])
 
 
 if __name__ == "__main__":

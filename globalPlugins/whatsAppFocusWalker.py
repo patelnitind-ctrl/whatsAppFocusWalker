@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-"""WhatsApp Focus Walker 0.9.6 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.7 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -109,8 +109,9 @@ try:
 except Exception:  # pragma: no cover
 	wx = None
 
-CATEGORY = "WhatsApp Focus Walker"
-ADDON_VERSION = "0.9.6"
+# Translators: Category name shown in NVDA Input Gestures and Settings dialogs.
+CATEGORY = _("WhatsApp Focus Walker")
+ADDON_VERSION = "0.9.7"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -381,7 +382,8 @@ _USAGE_HINT_PATTERNS = (
 
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
-HELP_TEXT = """WhatsApp Focus Walker 0.9.6 - Quick Help Guide
+# Translators: Full Quick Help guide shown in a Browse Mode reading window when pressing Ctrl+F1 or Alt+Shift+H.
+HELP_TEXT = _("""WhatsApp Focus Walker 0.9.7 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -436,7 +438,7 @@ HELP_TEXT = """WhatsApp Focus Walker 0.9.6 - Quick Help Guide
 - F4 / Alt+Shift+R: Open the whole visible chat in a reading window.
 - F6 / Alt+1: Return to the chat list.
 - F7 / F8 / Alt+2: Previous / next message part or message.
-- F9: Activate the current part (Play, Download, Open; verifies voice playback).
+- F9: Act on the focused control or voice message Play button (verifies playback started before saying Playing).
 - F10: Download the message file and copy the file itself to the clipboard (paste with Ctrl+V).
 - Ctrl+C: Copy the current message text to the clipboard (outside edit box with no selection).
 - Ctrl+Shift+Enter: Open Reactions picker (alias for Ctrl+Space).
@@ -445,7 +447,7 @@ HELP_TEXT = """WhatsApp Focus Walker 0.9.6 - Quick Help Guide
 - Ctrl+F1 / Alt+Shift+H: Open this Help window.
 - F11: Write a diagnostic dump to Documents\\whatsapp-focus-dump.txt (includes key/scan timings, max slice duration, update check status, and redacts login pairing codes).
 
-Press Escape to close this window."""
+Press Escape to close this window.""")
 
 # Lowercase gesture identifier -> script method suffix (without "script_").
 _NAV_GESTURES = {
@@ -4041,6 +4043,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					container,
 				)
 				return
+			if speak_only and rounds_left > 0 and (not cur_text or len(cur_text) <= len(initial_text)):
+				core.callLater(
+					400,
+					self._delayed_read_expanded_message,
+					fg,
+					target_key,
+					initial_text,
+					speak_only,
+					rounds_left - 1,
+					container,
+				)
+				return
 			if not cur_text and rounds_left > 0:
 				core.callLater(
 					400,
@@ -4054,7 +4068,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				)
 				return
 
-			unexpanded = (more is not None and len(cur_text) <= len(initial_text)) or (not cur_text)
+			if speak_only:
+				unexpanded = (not cur_text) or (len(cur_text) <= len(initial_text))
+			else:
+				unexpanded = (more is not None and len(cur_text) <= len(initial_text)) or (not cur_text)
 			best_text = cur_text if len(cur_text) > len(initial_text) else (cur_text or initial_text)
 			if unexpanded:
 				if speak_only:
@@ -4275,7 +4292,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			)
 
 	def _is_play_control(self, obj):
-		if obj is None or role_is(obj, "SLIDER", "LINK"):
+		if obj is None or role_is(obj, "LINK"):
+			return False
+		if not role_is(obj, "BUTTON", "TOGGLEBUTTON", "SLIDER"):
 			return False
 		combined = (_name(obj) + " " + _desc(obj)).lower()
 		if not combined.strip():
@@ -4285,6 +4304,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if "play or pause" in combined:
 			return True
 		return any(w in combined for w in PLAY_WORDS)
+
+	def _find_play_control(self, container, max_depth=4, cap=80):
+		"""Find a play/pause button or audio-play slider inside a message container."""
+		if container is None:
+			return None
+		if self._is_play_control(container):
+			return container
+		fallback = None
+		for node, _depth in iter_descendants(container, max_depth=max_depth, cap=cap):
+			if not role_is(node, "BUTTON", "TOGGLEBUTTON"):
+				continue
+			combined = (_name(node) + " " + _desc(node)).lower()
+			if not combined.strip() or any(w in combined for w in DOWNLOAD_WORDS):
+				continue
+			if "play" in combined or "play or pause" in combined:
+				return node
+			if fallback is None and any(w in combined for w in PLAY_WORDS):
+				fallback = node
+		return fallback
 
 	def _playback_snapshot(self, obj, container=None):
 		name_val = ""
@@ -4334,12 +4372,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				core.callLater(400, self._verify_playback_step, obj, container, before, 3)
 				return
 			# Translators: Spoken when voice message playback did not start after activation and screen click fallback.
-			speak_now(_("Could not start playback. Press Enter on Play, or open the message menu and choose Play."))
+			speak_now(_("Could not start playback. Press Enter on the Play button, or open the message menu and choose Play."))
 		except Exception:
 			# Translators: Spoken when checking voice message playback state raises an error.
-			speak_now(_("Could not start playback. Press Enter on Play, or open the message menu and choose Play."))
+			speak_now(_("Could not start playback. Press Enter on the Play button, or open the message menu and choose Play."))
 
-	def _activate_obj(self, obj, gesture=None, open_text_fallback=False):
+	def _activate_obj(self, obj, gesture=None, open_text_fallback=False, container=None):
 		if obj is None:
 			# Translators: Spoken when trying to activate with no message or control focused.
 			speak_now(_("Move to a message or button first."))
@@ -4350,8 +4388,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._open_message_window(fg, obj)
 				return
 		is_play = self._is_play_control(obj)
-		container = self._container if is_play else None
-		before = self._playback_snapshot(obj, container) if is_play else None
+		snap_container = container if container is not None else (find_message_container(obj) or self._container if is_play else None)
+		before = self._playback_snapshot(obj, snap_container) if is_play else None
 		self._internal_focus = True
 		try:
 			obj.setFocus()
@@ -4364,13 +4402,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				obj.doAction()
 			except Exception:
 				pass
-			core.callLater(400, self._verify_playback_step, obj, container, before, 1)
+			core.callLater(400, self._verify_playback_step, obj, snap_container, before, 1)
 			return
 		try:
 			obj.doAction()
 			label = describe_control_label(obj, controls=self._stops[1:] if self._stops else None)
-			# Translators: Spoken after activating a non-playback control such as Download or a link.
-			speak_now(_("Activated {label}.").format(label=label))
+			# Translators: Spoken after pressing a non-playback control such as Download or a link.
+			speak_now(_("Pressed {label}.").format(label=label))
 			return
 		except Exception:
 			pass
@@ -4459,7 +4497,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	# ------------------------------------------------------------ arrow / browser-like scripts
 
 	@script(
-		description="Down arrow: in chat list pass through to reach every chat; in messages step to next part or message",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Down arrow: in chat list pass through to reach every chat; in messages step to next part or message"),
 		category=CATEGORY,
 	)
 	def script_arrowDown(self, gesture):
@@ -4474,7 +4513,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._record_timing("arrowDown", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Up arrow: in chat list pass through to reach every chat; in messages step to previous part or message",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Up arrow: in chat list pass through to reach every chat; in messages step to previous part or message"),
 		category=CATEGORY,
 	)
 	def script_arrowUp(self, gesture):
@@ -4489,7 +4529,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._record_timing("arrowUp", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Right arrow: pass through in chat list (never sends Enter or filter keys); next part inside a message",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Right arrow: pass through in chat list (never sends Enter or filter keys); next part inside a message"),
 		category=CATEGORY,
 	)
 	def script_arrowRight(self, gesture):
@@ -4517,7 +4558,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._record_timing("arrowRight", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Left arrow: pass through in chat list; previous part or back to chat list from part 1 inside a message",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Left arrow: pass through in chat list; previous part or back to chat list from part 1 inside a message"),
 		category=CATEGORY,
 	)
 	def script_arrowLeft(self, gesture):
@@ -4546,7 +4588,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._record_timing("arrowLeft", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Enter: pass through unchanged so WhatsApp handles Enter normally (use F3 / Alt+Enter to read full message)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Enter: pass through unchanged so WhatsApp handles Enter normally (use F3 / Alt+Enter to read full message)"),
 		category=CATEGORY,
 	)
 	def script_smartEnter(self, gesture):
@@ -4569,7 +4612,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._record_timing("smartEnter", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Space: activate focused message control; pass through in chat list, plain text, and edit boxes",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Space: activate focused message control; pass through in chat list, plain text, and edit boxes"),
 		category=CATEGORY,
 	)
 	def script_smartSpace(self, gesture):
@@ -4593,7 +4637,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._pass_through(gesture)
 
 	@script(
-		description="Applications / Shift+F10 / Insert+Space (NVDA+Space) / Shift+Enter: open context menu / More options",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Applications / Shift+F10 / Insert+Space (NVDA+Space) / Shift+Enter: open context menu / More options"),
 		category=CATEGORY,
 	)
 	def script_messageMenu(self, gesture):
@@ -4637,7 +4682,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		)
 
 	@script(
-		description="Ctrl+Space / Ctrl+Shift+Enter: open reaction emoji list for the current message",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Ctrl+Space / Ctrl+Shift+Enter: open reaction emoji list for the current message"),
 		category=CATEGORY,
 	)
 	def script_reactToMessage(self, gesture):
@@ -4709,7 +4755,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			speak_now(_("Reaction option not found."))
 
 	@script(
-		description="Shift+Space / Ctrl+Shift+S: select or unselect the current message",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Shift+Space / Ctrl+Shift+S: select or unselect the current message"),
 		category=CATEGORY,
 	)
 	def script_toggleSelectMessage(self, gesture):
@@ -4803,7 +4850,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			speak_now(_("Select option not found."))
 
 	@script(
-		description="Tab: move cleanly from chat list to messages to message input box",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Tab: move cleanly from chat list to messages to message input box"),
 		category=CATEGORY,
 	)
 	def script_smartTab(self, gesture):
@@ -4837,7 +4885,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._record_timing("smartTab", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Shift+Tab: move back from message box to messages, or from messages to chat list",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Shift+Tab: move back from message box to messages, or from messages to chat list"),
 		category=CATEGORY,
 	)
 	def script_smartShiftTab(self, gesture):
@@ -4866,7 +4915,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._record_timing("smartShiftTab", (time.perf_counter() - t0) * 1000.0)
 
 	@script(
-		description="Escape: close popups normally, or go back to chat list from messages",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Escape: close popups normally, or go back to chat list from messages"),
 		category=CATEGORY,
 	)
 	def script_smartEscape(self, gesture):
@@ -4894,7 +4944,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	# ------------------------------------------------------------ shortcut scripts
 
 	@script(
-		description="Back to the chat list, focus where you left it (F6 / Alt+1)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Back to the chat list, focus where you left it (F6 / Alt+1)"),
 		category=CATEGORY,
 	)
 	def script_backToChats(self, gesture):
@@ -4904,7 +4955,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._go_to_chat_list(fg)
 
 	@script(
-		description="Previous part of the message, or the previous message (F7)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Previous part of the message, or the previous message (F7)"),
 		category=CATEGORY,
 	)
 	def script_previous(self, gesture):
@@ -4918,7 +4970,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._step(fg, forward=False, cross_message=True)
 
 	@script(
-		description="Next part of the message, or the next message (F8 / Alt+2)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Next part of the message, or the next message (F8 / Alt+2)"),
 		category=CATEGORY,
 	)
 	def script_next(self, gesture):
@@ -4931,25 +4984,50 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._step(fg, forward=True, cross_message=True)
 
 	@script(
-		description="Act on the part you are on: play, download, open (F9)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Act on the part you are on: play, download, open (F9)"),
 		category=CATEGORY,
 	)
 	def script_activate(self, gesture):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		if self._stops and 0 <= self._index < len(self._stops):
-			obj = self._stops[self._index]
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			focus = None
+		obj = None
+		container = None
+		if focus is not None:
+			if role_is(focus, "BUTTON", "TOGGLEBUTTON", "SLIDER") and self._is_play_control(focus):
+				obj = focus
+				container = find_message_container(focus) or _parent(focus) or focus
+			elif role_is(focus, "SLIDER"):
+				container = find_message_container(focus) or _parent(focus)
+				obj = self._find_play_control(container) or focus
+			elif role_is(focus, *CONTROL_ROLES):
+				obj = focus
+				container = find_message_container(focus)
+			else:
+				container = find_message_container(focus) or focus
+				play_btn = self._find_play_control(container)
+				obj = play_btn if play_btn is not None else container
 		else:
-			obj = self._current_container(fg)
+			if self._stops and 0 <= self._index < len(self._stops):
+				obj = self._stops[self._index]
+				container = self._container
+			else:
+				obj = self._current_container(fg)
+				container = obj
 		if obj is None:
 			# Translators: Spoken when pressing F9 without a focused message or control.
 			speak_now(_("Move to a message with Down Arrow or F8 first."))
 			return
-		self._activate_obj(obj, gesture=None, open_text_fallback=False)
+		self._activate_obj(obj, gesture=None, open_text_fallback=False, container=container)
 
 	@script(
-		description="Copy current message text to clipboard when outside edit box (Ctrl+C)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Copy current message text to clipboard when outside edit box (Ctrl+C)"),
 		category=CATEGORY,
 	)
 	def script_copyMessageText(self, gesture):
@@ -4980,7 +5058,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			speak_now(_("Could not copy message text."))
 
 	@script(
-		description="Download and copy the message's file to the clipboard (F10)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Download and copy the message's file to the clipboard (F10)"),
 		category=CATEGORY,
 	)
 	def script_copyFile(self, gesture):
@@ -5023,7 +5102,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			core.callLater(450, self._delayed_find_and_download, before, folder, 3)
 
 	@script(
-		description="Go to the message input field (F2 / Alt+D)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Go to the message input field (F2 / Alt+D)"),
 		category=CATEGORY,
 	)
 	def script_messageField(self, gesture):
@@ -5033,7 +5113,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._focus_message_field(fg)
 
 	@script(
-		description="Expand Read more and read the whole message in a Browse Mode window (F3 / Alt+Enter)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Expand Read more and read the whole message in a Browse Mode window (F3 / Alt+Enter)"),
 		category=CATEGORY,
 	)
 	def script_readMessage(self, gesture):
@@ -5044,7 +5125,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._read_or_expand_message(fg, container)
 
 	@script(
-		description="Read the whole chat in a Browse Mode window (optional: F4 / Alt+Shift+R)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Read the whole chat in a Browse Mode window (optional: F4 / Alt+Shift+R)"),
 		category=CATEGORY,
 	)
 	def script_readChat(self, gesture):
@@ -5054,7 +5136,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._open_full_chat_window(fg)
 
 	@script(
-		description="Toggle NVDA Browse Mode inside WhatsApp (NVDA+Shift+Space / F5 / Alt+B)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Toggle NVDA Browse Mode inside WhatsApp (NVDA+Shift+Space / F5 / Alt+B)"),
 		category=CATEGORY,
 	)
 	def script_toggleBrowserMode(self, gesture):
@@ -5084,7 +5167,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			speak_now(_("Press F5 or NVDA+Shift+Space to toggle Browse Mode."))
 
 	@script(
-		description="Toggle silencing repetitive WhatsApp usage hints (Ctrl+Shift+H)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Toggle silencing repetitive WhatsApp usage hints (Ctrl+Shift+H)"),
 		category=CATEGORY,
 	)
 	def script_toggleHints(self, gesture):
@@ -5097,7 +5181,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			speak_now(_("Repetitive usage hints restored."))
 
 	@script(
-		description="Open simple help guide in a reading window (Ctrl+F1 / Alt+Shift+H)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Open simple help guide in a reading window (Ctrl+F1 / Alt+Shift+H)"),
 		category=CATEGORY,
 	)
 	def script_showHelp(self, gesture):
@@ -5153,7 +5238,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._say(_("Focused {label}. Press Enter.").format(label=label))
 
 	@script(
-		description="Read WhatsApp 'Link with phone number' pairing code character-by-character and copy it (F12)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Read WhatsApp 'Link with phone number' pairing code character-by-character and copy it (F12)"),
 		category=CATEGORY,
 	)
 	def script_readLinkCode(self, gesture):
@@ -5179,7 +5265,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._say(_("Link code: {code}.").format(code=spoken_code))
 
 	@script(
-		description="Read the current open chat title (Alt+T)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Read the current open chat title (Alt+T)"),
 		category=CATEGORY,
 	)
 	def script_readChatTitle(self, gesture):
@@ -5202,7 +5289,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._say(_("No open chat title found."))
 
 	@script(
-		description="Toggle filtering unsaved international phone numbers from speech (Alt+Shift+P)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Toggle filtering unsaved international phone numbers from speech (Alt+Shift+P)"),
 		category=CATEGORY,
 	)
 	def script_togglePhoneFilter(self, gesture):
@@ -5215,7 +5303,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._say(_("Phone number filter disabled."))
 
 	@script(
-		description="Open the last spoken message in a Browse Mode reading window (Alt+Shift+X)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Open the last spoken message in a Browse Mode reading window (Alt+Shift+X)"),
 		category=CATEGORY,
 	)
 	def script_reviewLastSpoken(self, gesture):
@@ -5230,7 +5319,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			speak_now(self._last_spoken)
 
 	@script(
-		description="Focus the Voice Call button in the current chat without dialing (Alt+Shift+C)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Focus the Voice Call button in the current chat without dialing (Alt+Shift+C)"),
 		category=CATEGORY,
 	)
 	def script_focusVoiceCall(self, gesture):
@@ -5241,7 +5331,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._focus_call_control(fg, VOICE_CALL_WORDS, _("Voice call"))
 
 	@script(
-		description="Focus the Video Call button in the current chat without dialing (Alt+Shift+V)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Focus the Video Call button in the current chat without dialing (Alt+Shift+V)"),
 		category=CATEGORY,
 	)
 	def script_focusVideoCall(self, gesture):
@@ -5252,7 +5343,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._focus_call_control(fg, VIDEO_CALL_WORDS, _("Video call"))
 
 	@script(
-		description="Jump to Chats (Alt+Shift+1)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Jump to Chats (Alt+Shift+1)"),
 		category=CATEGORY,
 	)
 	def script_openChatsSection(self, gesture):
@@ -5263,7 +5355,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._open_section(fg, "chats", _("Chats"))
 
 	@script(
-		description="Jump to Status / Updates (Alt+Shift+2)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Jump to Status / Updates (Alt+Shift+2)"),
 		category=CATEGORY,
 	)
 	def script_openStatusSection(self, gesture):
@@ -5274,7 +5367,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._open_section(fg, "status", _("Status / Updates"))
 
 	@script(
-		description="Jump to Communities (Alt+Shift+3)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Jump to Communities (Alt+Shift+3)"),
 		category=CATEGORY,
 	)
 	def script_openCommunitiesSection(self, gesture):
@@ -5285,7 +5379,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._open_section(fg, "communities", _("Communities"))
 
 	@script(
-		description="Jump to Channels (Alt+Shift+4)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Jump to Channels (Alt+Shift+4)"),
 		category=CATEGORY,
 	)
 	def script_openChannelsSection(self, gesture):
@@ -5296,7 +5391,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._open_section(fg, "channels", _("Channels"))
 
 	@script(
-		description="Jump to Calls (Alt+Shift+5)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Jump to Calls (Alt+Shift+5)"),
 		category=CATEGORY,
 	)
 	def script_openCallsSection(self, gesture):
@@ -5307,7 +5403,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._open_section(fg, "calls", _("Calls"))
 
 	@script(
-		description="Jump to Meta AI (Alt+Shift+6)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Jump to Meta AI (Alt+Shift+6)"),
 		category=CATEGORY,
 	)
 	def script_openMetaAISection(self, gesture):
@@ -5318,7 +5415,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._open_section(fg, "meta_ai", _("Meta AI"))
 
 	@script(
-		description="Expand all Read more sections and speak the complete message aloud (Ctrl+R)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Expand all Read more sections and speak the complete message aloud (Ctrl+R)"),
 		category=CATEGORY,
 	)
 	def script_speakCompleteMessage(self, gesture):
@@ -5333,7 +5431,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			speak_now(_("Could not read the message: {error}.").format(error=type(e).__name__))
 
 	@script(
-		description="Repeat the last spoken message aloud (Alt+Shift+L)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Repeat the last spoken message aloud (Alt+Shift+L)"),
 		category=CATEGORY,
 	)
 	def script_repeatLastSpoken(self, gesture):
@@ -5344,7 +5443,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		speak_now(self._last_spoken)
 
 	@script(
-		description="Move to the first unread message in the open chat (Alt+3)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Move to the first unread message in the open chat (Alt+3)"),
 		category=CATEGORY,
 	)
 	def script_firstUnreadMessage(self, gesture):
@@ -5365,7 +5465,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._start_from(target, at_end=False, prefix=_("First unread message"))
 
 	@script(
-		description="Jump to the next unread chat in the chat list (Alt+U)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Jump to the next unread chat in the chat list (Alt+U)"),
 		category=CATEGORY,
 	)
 	def script_nextUnreadChat(self, gesture):
@@ -5401,7 +5502,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._focus_chat_row_verified(target, announce_prefix=_("Unread chat"))
 
 	@script(
-		description="Safely focus the Voice Message / Microphone record button (Alt+M)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Safely focus the Voice Message / Microphone record button (Alt+M)"),
 		category=CATEGORY,
 	)
 	def script_focusRecordVoice(self, gesture):
@@ -5424,7 +5526,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._say(_("Voice record button focused. Press Enter to start recording."))
 
 	@script(
-		description="Close an open audio/video player or dismiss a promo banner (Alt+0)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Close an open audio/video player or dismiss a promo banner (Alt+0)"),
 		category=CATEGORY,
 	)
 	def script_closeMediaPlayer(self, gesture):
@@ -5721,14 +5824,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._update_dialog_open = False
 
 	@script(
-		description="Check GitHub for a newer WhatsApp Focus Walker update (Alt+Shift+U)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Check GitHub for a newer WhatsApp Focus Walker update (Alt+Shift+U)"),
 		category=CATEGORY,
 	)
 	def script_checkForUpdates(self, gesture):
 		self.start_update_check(manual=True)
 
 	@script(
-		description="Say where you are (F1)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Say where you are (F1)"),
 		category=CATEGORY,
 	)
 	def script_whereAmI(self, gesture):
@@ -5778,7 +5883,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._say(", ".join(p for p in parts if p) or "WhatsApp")
 
 	@script(
-		description="Write a diagnostic dump to Documents (F11)",
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Write a diagnostic dump to Documents (F11)"),
 		category=CATEGORY,
 	)
 	def script_dump(self, gesture):

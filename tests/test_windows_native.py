@@ -83,9 +83,10 @@ class TestManifestAndPackage(unittest.TestCase):
 			"manifest.ini",
 			"globalPlugins/whatsAppFocusWalker.py",
 			"doc/en/readme.html",
+			"LICENSE",
 		]
 		with tempfile.TemporaryDirectory() as tmp:
-			out = os.path.join(tmp, "whatsAppFocusWalker-0.9.6.nvda-addon")
+			out = os.path.join(tmp, "whatsAppFocusWalker-0.9.7.nvda-addon")
 			with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
 				for rel in files:
 					zf.write(os.path.join(REPO_ROOT, rel), arcname=rel)
