@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-"""WhatsApp Focus Walker 0.9.8 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.9 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -35,8 +35,10 @@ Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and 
 - NVDA Menu > Preferences > Settings > WhatsApp Focus Walker:
   - When WhatsApp opens (also after opening a chat): Do nothing (default),
     Focus the message edit box, or Open the full chat.
-  - Automatically check for updates (on by default; daily GitHub release check with
-    one-click Download & Install, plus "Check for updates now" button).
+  - Automatically check for updates (on by default; checks on NVDA startup and
+    when WhatsApp opens with a 2-minute safety gap, retries transient network
+    errors up to 3 total attempts, and notifies each version once, plus
+    "Check for updates now" button).
   - Show all chats in the chat list (on by default; never filters, hides, or reorders chats).
   - Cache lifetime (seconds): default 5 (range 1-120), applied immediately on save.
 
@@ -111,7 +113,7 @@ except Exception:  # pragma: no cover
 
 # Translators: Category name shown in NVDA Input Gestures and Settings dialogs.
 CATEGORY = _("WhatsApp Focus Walker")
-ADDON_VERSION = "0.9.8"
+ADDON_VERSION = "0.9.9"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -142,7 +144,9 @@ GITHUB_REPO = "patelnitind-ctrl/whatsAppFocusWalker"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
-UPDATE_CHECK_INTERVAL_SEC = 24 * 60 * 60
+UPDATE_SAFETY_GAP_SEC = 120
+UPDATE_RETRY_DELAY_MS = 120 * 1000
+UPDATE_MAX_ATTEMPTS = 3
 UPDATE_STARTUP_DELAY_MS = 20000
 UPDATE_HTTP_TIMEOUT_SEC = 8
 
@@ -383,7 +387,7 @@ _USAGE_HINT_PATTERNS = (
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
 # Translators: Full Quick Help guide shown in a Browse Mode reading window when pressing Ctrl+F1 or Alt+Shift+H.
-HELP_TEXT = _("""WhatsApp Focus Walker 0.9.8 - Quick Help Guide
+HELP_TEXT = _("""WhatsApp Focus Walker 0.9.9 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -410,7 +414,7 @@ HELP_TEXT = _("""WhatsApp Focus Walker 0.9.8 - Quick Help Guide
 === Settings & Updates ===
 - Open NVDA Menu -> Preferences -> Settings -> WhatsApp Focus Walker:
   - When WhatsApp opens (also after opening a chat): Do nothing (default), Focus the message edit box, or Open the full chat.
-  - Automatically check for updates: On by default (checks GitHub daily for new releases including betas).
+  - Automatically check for updates: On by default (checks GitHub on NVDA startup and when WhatsApp opens with a 2-minute safety gap, retries transient network errors up to 3 attempts, and notifies each version once).
   - Check for updates now button: matches Alt+Shift+U and the NVDA Tools menu entry.
   - Show all chats in the chat list: On by default (never filters, hides, or reorders chats).
   - Cache lifetime (seconds): Default 5 (range 1 to 120), applied immediately on save with no restart. The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired, keys serve the previous entry immediately while refreshing in the background.
@@ -2688,7 +2692,7 @@ def _update_state_path():
 
 def load_update_state(path=None):
 	target = path or _update_state_path()
-	default = {"last_check": 0.0, "skipped_version": "", "auto_check": True}
+	default = {"last_check": 0.0, "skipped_version": "", "notified_version": "", "auto_check": True}
 	if not target or not os.path.isfile(target):
 		return default
 	try:
@@ -2699,6 +2703,28 @@ def load_update_state(path=None):
 	except Exception:
 		pass
 	return default
+
+
+def is_retryable_update_error(err):
+	"""Return True for transient network errors (URLError, timeout, HTTP 5xx)."""
+	text = str(err or "").strip()
+	if not text:
+		return False
+	m = re.match(r"^HTTP (\d{3})$", text)
+	if m:
+		code = int(m.group(1))
+		return 500 <= code < 600
+	return text in (
+		"URLError",
+		"TimeoutError",
+		"timeout",
+		"ConnectionError",
+		"ConnectionResetError",
+		"ConnectionAbortedError",
+		"ConnectionRefusedError",
+		"RemoteDisconnected",
+		"SSLError",
+	)
 
 
 def save_update_state(data, path=None):
@@ -2914,7 +2940,7 @@ def _build_settings_panel_class():
 					choices=choices,
 				)
 				self._autoUpdateCheck = helper.addItem(
-					# Translators: Checkbox label in settings to enable daily automatic update checks.
+					# Translators: Checkbox label in settings to enable automatic update checks on startup and when WhatsApp opens.
 					wx.CheckBox(self, label=_("&Automatically check for updates"))
 				)
 				self._checkNowBtn = helper.addItem(
@@ -2943,7 +2969,7 @@ def _build_settings_panel_class():
 				choices = [label for _val, label in OPEN_ACTION_CHOICES]
 				self._openActionChoice = wx.Choice(self, choices=choices)
 				self._autoUpdateCheck = wx.CheckBox(
-					# Translators: Checkbox label in settings to enable daily automatic update checks.
+					# Translators: Checkbox label in settings to enable automatic update checks on startup and when WhatsApp opens.
 					self, label=_("&Automatically check for updates")
 				)
 				# Translators: Button label in settings to trigger an immediate update check.
@@ -3076,6 +3102,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._last_update_result = "not checked"
 		self._last_update_remote_tag = ""
 		self._last_update_error = ""
+		self._last_auto_check_ts = 0.0
+		self._update_retry_token = 0
 		self._update_menu_item = None
 		self._update_dialog_open = False
 		self._install_tools_menu()
@@ -3140,6 +3168,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		global _active_plugin
 		self._terminated = True
 		self._open_poll_token += 1
+		self._update_retry_token += 1
 		self._remove_tools_menu()
 		self._remove_settings_panel()
 		if _active_plugin is self:
@@ -4455,9 +4484,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if now_wa:
 				# Pre-warm the per-window list cache asynchronously after foreground switch.
 				self._schedule_lists_refresh(obj, self._last_fg_hwnd_key)
-			if now_wa and not was_wa and get_setting("onOpenAction") != "do_nothing":
-				token = self._open_poll_token
-				core.callLater(500, self._apply_open_action, obj, token, False)
+			if now_wa and not was_wa:
+				self._maybe_auto_check_updates()
+				if get_setting("onOpenAction") != "do_nothing":
+					token = self._open_poll_token
+					core.callLater(500, self._apply_open_action, obj, token, False)
 		except Exception:
 			pass
 		finally:
@@ -5584,15 +5615,28 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return
 		if not get_setting("autoCheckUpdates"):
 			return
+		now = time.time()
 		state_data = load_update_state()
-		last_check = float(state_data.get("last_check") or 0.0)
-		if (time.time() - last_check) < UPDATE_CHECK_INTERVAL_SEC:
+		last_check = max(float(state_data.get("last_check") or 0.0), float(self._last_auto_check_ts or 0.0))
+		if last_check > 0.0 and (now - last_check) < UPDATE_SAFETY_GAP_SEC:
 			return
+		self._last_auto_check_ts = now
 		self.start_update_check(manual=False)
 
-	def start_update_check(self, manual=False):
+	def _run_scheduled_update_retry(self, token, attempt):
+		if self._terminated or token != self._update_retry_token:
+			return
+		if not get_setting("autoCheckUpdates"):
+			return
+		self._last_auto_check_ts = time.time()
+		self.start_update_check(manual=False, attempt=attempt)
+
+	def start_update_check(self, manual=False, attempt=1):
 		if self._terminated:
 			return
+		if manual:
+			# Cancel any pending auto-retry; manual checks run immediately with no gap.
+			self._update_retry_token += 1
 		if self._update_thread is not None and self._update_thread.is_alive():
 			if manual:
 				# Translators: Spoken when the user starts a manual update check while one is already running.
@@ -5603,12 +5647,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			speak_now(_("Checking for updates."))
 		self._update_thread = threading.Thread(
 			target=self._update_worker,
-			args=(manual,),
+			args=(manual, attempt),
 			daemon=True,
 		)
 		self._update_thread.start()
 
-	def _update_worker(self, manual=False):
+	def _update_worker(self, manual=False, attempt=1):
 		now = time.time()
 		err = ""
 		if fetch_latest_release is _ORIG_FETCH_LATEST_RELEASE:
@@ -5632,7 +5676,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				# Translators: Spoken when checking for updates fails; includes the HTTP status or exception name.
 				msg = _("Could not check for updates: {error}.").format(error=self._last_update_error)
 				core.callLater(0, speak_now, msg)
+			elif (
+				attempt < UPDATE_MAX_ATTEMPTS
+				and is_retryable_update_error(self._last_update_error)
+				and get_setting("autoCheckUpdates")
+			):
+				self._update_retry_token += 1
+				retry_token = self._update_retry_token
+				try:
+					core.callLater(
+						UPDATE_RETRY_DELAY_MS,
+						self._run_scheduled_update_retry,
+						retry_token,
+						attempt + 1,
+					)
+				except Exception:
+					pass
 			return
+		self._update_retry_token += 1
 		state_data = load_update_state()
 		state_data["last_check"] = now
 		save_update_state(state_data)
@@ -5652,8 +5713,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return
 		self._last_update_result = "update_available"
 		skipped = str(state_data.get("skipped_version") or "").strip()
-		if not manual and skipped and skipped == remote_ver:
-			return
+		notified = str(state_data.get("notified_version") or "").strip()
+		if not manual:
+			if skipped and skipped == remote_ver:
+				return
+			if notified and notified == remote_ver:
+				return
 		core.callLater(0, self._show_update_notification, release, manual)
 
 	def _download_and_open_update(self, release):
@@ -5718,6 +5783,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					new_version=ver, current_version=ADDON_VERSION
 				))
 			return
+		raw_ver = str(release.get("version") or "").strip()
+		if raw_ver:
+			state_data = load_update_state()
+			notified = str(state_data.get("notified_version") or "").strip()
+			if not manual and notified == raw_ver:
+				return
+			if notified != raw_ver:
+				state_data["notified_version"] = raw_ver
+				save_update_state(state_data)
 		# Translators: Fallback release notes text shown when GitHub release notes are empty.
 		notes = release.get("notes") or _("See the GitHub release page for full release notes.")
 		release_url = release.get("release_url") or GITHUB_RELEASES_PAGE

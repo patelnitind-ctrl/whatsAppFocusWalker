@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>WhatsApp Focus Walker 0.9.8 - User Guide</title>
+<title>WhatsApp Focus Walker 0.9.9 - User Guide</title>
 <style>
   body { font-family: sans-serif; max-width: 840px; margin: 24px auto; padding: 0 16px; line-height: 1.6; color: #1a1a1a; }
   h1, h2, h3 { color: #1b5e20; }
@@ -14,7 +14,7 @@
 </style>
 </head>
 <body>
-<h1>WhatsApp Focus Walker 0.9.8 (All-in-One Public Beta)</h1>
+<h1>WhatsApp Focus Walker 0.9.9 (All-in-One Public Beta)</h1>
 <p><strong>WhatsApp Focus Walker</strong> is a safe, fast, all-in-one NVDA add-on for Microsoft Store <strong>WhatsApp Desktop (WebView2)</strong>. It detects the chat list and message list structurally across interface languages and text directions (including Gujarati, Marathi, Hindi, English, and RTL languages such as Arabic), unwraps nested <code>DesktopChildSiteBridge</code>, unnamed <code>Row</code>, and <code>Section</code> containers (including named children carrying sender and timestamp even with unknown role), refreshes the cache in bounded <code>~18 ms</code> slices so keys never block, keeps WhatsApp's native chat-list navigation and Enter key untouched, adds a full NVDA Settings panel, and includes reliable GitHub update checks with spoken outcomes plus the phone-number login pairing code reader.</p>
 
 <div class="note">
@@ -25,11 +25,11 @@
 <ul>
   <li><strong>NVDA:</strong> 2024.1 through 2026.3 (32-bit and 64-bit).</li>
   <li><strong>App:</strong> WhatsApp Desktop from the Microsoft Store (<code>WhatsApp.exe</code> / <code>WhatsApp.Root.exe</code> / WebView2).</li>
-  <li><strong>Install:</strong> Download <code>whatsAppFocusWalker-0.9.8.nvda-addon</code>, press <strong>Enter</strong> (or double-click), confirm installation, and restart NVDA.</li>
+  <li><strong>Install:</strong> Download <code>whatsAppFocusWalker-0.9.9.nvda-addon</code>, press <strong>Enter</strong> (or double-click), confirm installation, and restart NVDA.</li>
   <li><strong>Settings Panel (<em>NVDA Menu &gt; Preferences &gt; Settings &gt; WhatsApp Focus Walker</em>):</strong>
     <ul>
       <li><strong>When WhatsApp opens (also after opening a chat):</strong> <em>Do nothing</em> (default), <em>Focus the message edit box</em>, or <em>Open the full chat</em>.</li>
-      <li><strong>Automatically check for updates:</strong> On by default (checks GitHub daily for new releases including betas, skips drafts, picks highest version, retries once on network errors, and speaks every manual outcome).</li>
+      <li><strong>Automatically check for updates:</strong> On by default (checks GitHub on NVDA startup after 20 seconds and when WhatsApp opens with a 2-minute safety gap, skips drafts, picks highest version, retries transient network errors after 2 minutes up to 3 total attempts, notifies each new version once, respects skipped versions, and speaks every manual outcome).</li>
       <li><strong>Check for updates now</strong> button: matches <code>Alt + Shift + U</code> and the NVDA Tools menu entry.</li>
       <li><strong>Show all chats in the chat list:</strong> On by default (never filters, hides, or reorders chats).</li>
       <li><strong>Cache lifetime (seconds):</strong> 5 by default (range 1&ndash;120, typed values clamped, applied immediately on save with no restart). The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired or cold, keys serve the previous entry immediately and refresh in bounded background slices via <code>core.callLater</code>.</li>

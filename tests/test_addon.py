@@ -744,7 +744,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.8", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.9", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
 				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
@@ -1680,19 +1680,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			{"tag_name": "v9.9.9-beta", "draft": True, "prerelease": True, "assets": []},
 			{"tag_name": "v0.9.4-beta", "draft": False, "prerelease": True, "assets": []},
 			{
-				"tag_name": "v0.9.9-beta",
+				"tag_name": "v0.9.10-beta",
 				"draft": False,
 				"prerelease": True,
-				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.9-beta",
+				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.10-beta",
 				"assets": [{
-					"name": "whatsAppFocusWalker-0.9.9.nvda-addon",
-					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.9-beta/whatsAppFocusWalker-0.9.9.nvda-addon",
+					"name": "whatsAppFocusWalker-0.9.10.nvda-addon",
+					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.10-beta/whatsAppFocusWalker-0.9.10.nvda-addon",
 				}],
 			},
 		]
 		rel = mod.parse_release_payload(payload)
 		self.assertIsNotNone(rel)
-		self.assertEqual(rel["version"], "v0.9.9-beta")
+		self.assertEqual(rel["version"], "v0.9.10-beta")
 
 		# Detailed fetch retries once on network error, falls back to /latest, and reports errors cleanly.
 		orig_fetch_json = mod._fetch_release_json
@@ -1706,7 +1706,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 
 			mod._fetch_release_json = _flaky
 			got, err = mod.fetch_latest_release_detailed(retry_delay=0.0)
-			self.assertEqual(got["version"], "v0.9.9-beta")
+			self.assertEqual(got["version"], "v0.9.10-beta")
 			self.assertEqual(err, "")
 			self.assertEqual(calls[0], mod.GITHUB_RELEASES_API)
 			self.assertEqual(calls[2], mod.GITHUB_LATEST_RELEASE_API)
@@ -1763,8 +1763,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.plugin._update_dialog_open = False
-				self.assertTrue(any(f"New version v0.9.9-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
-				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.9-beta")
+				self.assertTrue(any(f"New version v0.9.10-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.10-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -2126,6 +2126,191 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		)
 		self.assertEqual(state["browseable"], [])
 		self.assertEqual(state["call_later"], [])
+
+	def test_v099_update_safety_gap_whatsapp_open_trigger_and_manual_immediate(self):
+		self.assertFalse(hasattr(mod, "UPDATE_CHECK_INTERVAL_SEC"))
+		self.assertEqual(mod.UPDATE_SAFETY_GAP_SEC, 120)
+		self.assertEqual(mod.UPDATE_STARTUP_DELAY_MS, 20000)
+
+		with tempfile.TemporaryDirectory() as tmp:
+			orig_state_path = mod._update_state_path
+			orig_start = self.plugin.start_update_check
+			orig_auto = mod.get_setting("autoCheckUpdates")
+			state_file = os.path.join(tmp, "state.json")
+			started = []
+			try:
+				mod._update_state_path = lambda: state_file
+				mod.set_setting("autoCheckUpdates", True)
+				self.plugin.start_update_check = lambda manual=False, attempt=1: started.append((manual, attempt))
+				self.plugin._last_auto_check_ts = 0.0
+				self.plugin._was_in_whatsapp = False
+
+				# Entering WhatsApp triggers an auto-check.
+				wa_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root")
+				wa_fg.windowHandle = 9101
+				self.plugin.event_foreground(wa_fg, lambda: None)
+				self.assertEqual(started, [(False, 1)])
+
+				# Immediate second auto-check is blocked by the 120s safety gap.
+				self.plugin._was_in_whatsapp = False
+				self.plugin.event_foreground(wa_fg, lambda: None)
+				self.assertEqual(started, [(False, 1)])
+
+				# Staying inside WhatsApp (already was_wa=True) does not re-trigger even after gap expires.
+				self.plugin._last_auto_check_ts = mod.time.time() - 125.0
+				self.plugin._was_in_whatsapp = True
+				self.plugin.event_foreground(wa_fg, lambda: None)
+				self.assertEqual(started, [(False, 1)])
+
+				# Leaving and re-entering WhatsApp after 120s triggers again.
+				self.plugin._was_in_whatsapp = False
+				self.plugin.event_foreground(wa_fg, lambda: None)
+				self.assertEqual(started, [(False, 1), (False, 1)])
+
+				# Manual check always bypasses the safety gap immediately.
+				self.plugin.script_checkForUpdates(FakeGesture("kb:alt+shift+u"))
+				self.assertEqual(started, [(False, 1), (False, 1), (True, 1)])
+			finally:
+				mod._update_state_path = orig_state_path
+				self.plugin.start_update_check = orig_start
+				mod.set_setting("autoCheckUpdates", orig_auto)
+				self.plugin._last_auto_check_ts = 0.0
+
+	def test_v099_update_retry_on_network_errors_and_max_attempts(self):
+		self.assertEqual(mod.UPDATE_RETRY_DELAY_MS, 120000)
+		self.assertEqual(mod.UPDATE_MAX_ATTEMPTS, 3)
+		self.assertTrue(mod.is_retryable_update_error("URLError"))
+		self.assertTrue(mod.is_retryable_update_error("TimeoutError"))
+		self.assertTrue(mod.is_retryable_update_error("HTTP 502"))
+		self.assertTrue(mod.is_retryable_update_error("HTTP 503"))
+		self.assertFalse(mod.is_retryable_update_error("HTTP 403"))
+		self.assertFalse(mod.is_retryable_update_error("HTTP 404"))
+		self.assertFalse(mod.is_retryable_update_error("No published release found"))
+
+		with tempfile.TemporaryDirectory() as tmp:
+			orig_state_path = mod._update_state_path
+			orig_fetch_det = mod.fetch_latest_release_detailed
+			orig_start = self.plugin.start_update_check
+			orig_auto = mod.get_setting("autoCheckUpdates")
+			state_file = os.path.join(tmp, "state.json")
+			try:
+				mod._update_state_path = lambda: state_file
+				mod.set_setting("autoCheckUpdates", True)
+				mod.save_update_state({"last_check": 100.0, "skipped_version": "", "notified_version": ""})
+
+				# Transient errors retry after 120000 ms for attempts 1 and 2, stopping at attempt 3.
+				for err_text in ("URLError", "TimeoutError", "HTTP 503"):
+					mod.fetch_latest_release_detailed = lambda *a, e=err_text, **kw: (None, e)
+					calls = []
+					self.plugin.start_update_check = lambda manual=False, attempt=1: calls.append((manual, attempt))
+					state["call_later"].clear()
+
+					self.plugin._update_worker(manual=False, attempt=1)
+					self.assertEqual(len(state["call_later"]), 1)
+					delay, fn, args, kw = state["call_later"].pop(0)
+					self.assertEqual(delay, 120000)
+					fn(*args, **kw)
+					self.assertEqual(calls, [(False, 2)])
+
+					self.plugin._update_worker(manual=False, attempt=2)
+					self.assertEqual(len(state["call_later"]), 1)
+					delay, fn, args, kw = state["call_later"].pop(0)
+					self.assertEqual(delay, 120000)
+					fn(*args, **kw)
+					self.assertEqual(calls, [(False, 2), (False, 3)])
+
+					self.plugin._update_worker(manual=False, attempt=3)
+					self.assertEqual(state["call_later"], [])
+					self.assertEqual(mod.load_update_state()["last_check"], 100.0)
+
+				# Non-retryable HTTP 403 does not schedule a retry.
+				mod.fetch_latest_release_detailed = lambda *a, **kw: (None, "HTTP 403")
+				state["call_later"].clear()
+				self.plugin._update_worker(manual=False, attempt=1)
+				self.assertEqual(state["call_later"], [])
+			finally:
+				mod._update_state_path = orig_state_path
+				mod.fetch_latest_release_detailed = orig_fetch_det
+				self.plugin.start_update_check = orig_start
+				mod.set_setting("autoCheckUpdates", orig_auto)
+
+	def test_v099_update_notifies_each_version_once_and_preserves_skip(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			orig_state_path = mod._update_state_path
+			orig_fetch_det = mod.fetch_latest_release_detailed
+			state_file = os.path.join(tmp, "state.json")
+			rel_10 = {
+				"version": "v0.9.10-beta",
+				"tag_name": "v0.9.10-beta",
+				"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.10-beta",
+				"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.10-beta/whatsAppFocusWalker-0.9.10.nvda-addon",
+				"asset_name": "whatsAppFocusWalker-0.9.10.nvda-addon",
+				"notes": "Test release 10",
+			}
+			rel_11 = dict(rel_10, version="v0.9.11-beta", tag_name="v0.9.11-beta")
+			try:
+				mod._update_state_path = lambda: state_file
+				mod.save_update_state({"last_check": 0.0, "skipped_version": "", "notified_version": ""})
+
+				# First auto-check announces v0.9.10-beta and persists notified_version.
+				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_10, "")
+				state["messages"].clear()
+				state["browseable"].clear()
+				state["call_later"].clear()
+				self.plugin._update_worker(manual=False)
+				while state["call_later"]:
+					_d, fn, args, kw = state["call_later"].pop(0)
+					fn(*args, **kw)
+				self.assertEqual(len(state["messages"]), 1)
+				self.assertIn("v0.9.10-beta", state["messages"][0])
+				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.10-beta")
+
+				# Second auto-check for the same v0.9.10-beta stays completely silent.
+				state["messages"].clear()
+				state["browseable"].clear()
+				self.plugin._update_worker(manual=False)
+				while state["call_later"]:
+					_d, fn, args, kw = state["call_later"].pop(0)
+					fn(*args, **kw)
+				self.assertEqual(state["messages"], [])
+				self.assertEqual(state["browseable"], [])
+
+				# Manual check still reports v0.9.10-beta even after it was auto-notified.
+				state["messages"].clear()
+				self.plugin._update_worker(manual=True)
+				while state["call_later"]:
+					_d, fn, args, kw = state["call_later"].pop(0)
+					fn(*args, **kw)
+				self.assertEqual(len(state["messages"]), 1)
+				self.assertIn("v0.9.10-beta", state["messages"][0])
+
+				# Skipped version still suppresses auto-check.
+				st = mod.load_update_state()
+				st["skipped_version"] = "v0.9.11-beta"
+				st["notified_version"] = "v0.9.10-beta"
+				mod.save_update_state(st)
+				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_11, "")
+				state["messages"].clear()
+				self.plugin._update_worker(manual=False)
+				while state["call_later"]:
+					_d, fn, args, kw = state["call_later"].pop(0)
+					fn(*args, **kw)
+				self.assertEqual(state["messages"], [])
+
+				# Unskipped newer version notifies once.
+				st["skipped_version"] = ""
+				mod.save_update_state(st)
+				state["messages"].clear()
+				self.plugin._update_worker(manual=False)
+				while state["call_later"]:
+					_d, fn, args, kw = state["call_later"].pop(0)
+					fn(*args, **kw)
+				self.assertEqual(len(state["messages"]), 1)
+				self.assertIn("v0.9.11-beta", state["messages"][0])
+				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.11-beta")
+			finally:
+				mod._update_state_path = orig_state_path
+				mod.fetch_latest_release_detailed = orig_fetch_det
 
 
 if __name__ == "__main__":
