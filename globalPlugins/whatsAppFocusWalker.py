@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-"""WhatsApp Focus Walker 0.9.9 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.10 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -38,7 +38,7 @@ Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and 
   - Automatically check for updates (on by default; checks on NVDA startup and
     when WhatsApp opens with a 2-minute safety gap, retries transient network
     errors up to 3 total attempts, and notifies each version once, plus
-    "Check for updates now" button).
+    "Check for updates now" button, Alt+Shift+U, and NVDA+Ctrl+U).
   - Show all chats in the chat list (on by default; never filters, hides, or reorders chats).
   - Cache lifetime (seconds): default 5 (range 1-120), applied immediately on save.
 
@@ -111,9 +111,14 @@ try:
 except Exception:  # pragma: no cover
 	wx = None
 
+try:
+	from logHandler import log
+except Exception:  # pragma: no cover
+	log = None
+
 # Translators: Category name shown in NVDA Input Gestures and Settings dialogs.
 CATEGORY = _("WhatsApp Focus Walker")
-ADDON_VERSION = "0.9.9"
+ADDON_VERSION = "0.9.10"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -148,6 +153,7 @@ UPDATE_SAFETY_GAP_SEC = 120
 UPDATE_RETRY_DELAY_MS = 120 * 1000
 UPDATE_MAX_ATTEMPTS = 3
 UPDATE_STARTUP_DELAY_MS = 20000
+UPDATE_DIALOG_DELAY_MS = 500
 UPDATE_HTTP_TIMEOUT_SEC = 8
 
 
@@ -387,7 +393,7 @@ _USAGE_HINT_PATTERNS = (
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
 # Translators: Full Quick Help guide shown in a Browse Mode reading window when pressing Ctrl+F1 or Alt+Shift+H.
-HELP_TEXT = _("""WhatsApp Focus Walker 0.9.9 - Quick Help Guide
+HELP_TEXT = _("""WhatsApp Focus Walker 0.9.10 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -415,7 +421,7 @@ HELP_TEXT = _("""WhatsApp Focus Walker 0.9.9 - Quick Help Guide
 - Open NVDA Menu -> Preferences -> Settings -> WhatsApp Focus Walker:
   - When WhatsApp opens (also after opening a chat): Do nothing (default), Focus the message edit box, or Open the full chat.
   - Automatically check for updates: On by default (checks GitHub on NVDA startup and when WhatsApp opens with a 2-minute safety gap, retries transient network errors up to 3 attempts, and notifies each version once).
-  - Check for updates now button: matches Alt+Shift+U and the NVDA Tools menu entry.
+  - Check for updates now button: matches Alt+Shift+U, NVDA+Ctrl+U, and the NVDA Tools menu entry.
   - Show all chats in the chat list: On by default (never filters, hides, or reorders chats).
   - Cache lifetime (seconds): Default 5 (range 1 to 120), applied immediately on save with no restart. The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired, keys serve the previous entry immediately while refreshing in the background.
 
@@ -519,6 +525,7 @@ _SHORTCUT_GESTURES = {
 	"kb:alt+0": "closeMediaPlayer",
 	"kb:alt+shift+l": "repeatLastSpoken",
 	"kb:alt+shift+u": "checkForUpdates",
+	"kb:nvda+control+u": "checkForUpdates",
 	"kb:control+shift+h": "toggleHints",
 	"kb:control+f1": "showHelp",
 	"kb:alt+shift+h": "showHelp",
@@ -3104,6 +3111,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._last_update_error = ""
 		self._last_auto_check_ts = 0.0
 		self._update_retry_token = 0
+		self._update_notify_timer = None
 		self._update_menu_item = None
 		self._update_dialog_open = False
 		self._install_tools_menu()
@@ -3169,6 +3177,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._terminated = True
 		self._open_poll_token += 1
 		self._update_retry_token += 1
+		timer = self._update_notify_timer
+		self._update_notify_timer = None
+		if timer is not None:
+			try:
+				timer.Stop()
+			except Exception:
+				pass
 		self._remove_tools_menu()
 		self._remove_settings_panel()
 		if _active_plugin is self:
@@ -5631,14 +5646,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._last_auto_check_ts = time.time()
 		self.start_update_check(manual=False, attempt=attempt)
 
+	def _log_update_info(self, message):
+		if log is None:
+			return
+		try:
+			log.info(f"whatsAppFocusWalker update: {message}")
+		except Exception:
+			pass
+
 	def start_update_check(self, manual=False, attempt=1):
 		if self._terminated:
 			return
 		if manual:
 			# Cancel any pending auto-retry; manual checks run immediately with no gap.
 			self._update_retry_token += 1
+			self._log_update_info(f"manual check started (current={ADDON_VERSION}, attempt={attempt})")
 		if self._update_thread is not None and self._update_thread.is_alive():
 			if manual:
+				self._log_update_info("manual check skipped: another check thread is already running")
 				# Translators: Spoken when the user starts a manual update check while one is already running.
 				speak_now(_("Checking for updates."))
 			return
@@ -5673,6 +5698,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._last_update_remote_tag = ""
 			self._last_update_error = err or "Unknown error"
 			if manual:
+				self._log_update_info(f"result received: error ({self._last_update_error})")
 				# Translators: Spoken when checking for updates fails; includes the HTTP status or exception name.
 				msg = _("Could not check for updates: {error}.").format(error=self._last_update_error)
 				core.callLater(0, speak_now, msg)
@@ -5704,6 +5730,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if not is_newer_version(remote_ver, ADDON_VERSION):
 			self._last_update_result = "up_to_date"
 			if manual:
+				self._log_update_info(f"result received: up_to_date (remote={remote_tag}, current={ADDON_VERSION})")
 				core.callLater(
 					0,
 					speak_now,
@@ -5712,6 +5739,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				)
 			return
 		self._last_update_result = "update_available"
+		if manual:
+			self._log_update_info(f"result received: update_available (remote={remote_tag}, current={ADDON_VERSION})")
 		skipped = str(state_data.get("skipped_version") or "").strip()
 		notified = str(state_data.get("notified_version") or "").strip()
 		if not manual:
@@ -5719,7 +5748,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return
 			if notified and notified == remote_ver:
 				return
-		core.callLater(0, self._show_update_notification, release, manual)
+		core.callLater(0, self._schedule_update_notification, release, manual)
 
 	def _download_and_open_update(self, release):
 		# Translators: Spoken when starting download of a newer add-on version.
@@ -5771,13 +5800,122 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 		threading.Thread(target=_worker, daemon=True).start()
 
+	def _has_open_modal_window(self):
+		"""Return True when an NVDA popup, message box, or wx modal dialog appears active."""
+		if gui is not None:
+			try:
+				if bool(getattr(gui, "isInMessageBox", False)):
+					return True
+			except Exception:
+				pass
+			try:
+				main_frame = getattr(gui, "mainFrame", None)
+				if main_frame is not None and int(getattr(main_frame, "_popupCount", 0) or 0) > 0:
+					return True
+			except Exception:
+				pass
+		else:
+			main_frame = None
+		if wx is not None:
+			try:
+				active = wx.GetActiveWindow() if hasattr(wx, "GetActiveWindow") else None
+				if active is not None and active is not main_frame:
+					is_modal_fn = getattr(active, "IsModal", None)
+					if callable(is_modal_fn) and is_modal_fn():
+						return True
+					dlg_cls = getattr(wx, "Dialog", None)
+					if isinstance(dlg_cls, type) and isinstance(active, dlg_cls):
+						return True
+			except Exception:
+				pass
+			try:
+				get_tlw = getattr(wx, "GetTopLevelWindows", None)
+				if callable(get_tlw):
+					for win in get_tlw():
+						if win is None or win is main_frame:
+							continue
+						shown_fn = getattr(win, "IsShown", None)
+						if callable(shown_fn) and not shown_fn():
+							continue
+						is_modal_fn = getattr(win, "IsModal", None)
+						if callable(is_modal_fn) and is_modal_fn():
+							return True
+			except Exception:
+				pass
+		return False
+
+	def _show_update_browseable(self, ver, release, notes, release_url, announce=True, manual=False):
+		if announce:
+			# Translators: Spoken when a newer add-on version is found on GitHub.
+			ui.message(_("New version {new_version} is available, you have {current_version}.").format(
+				new_version=ver, current_version=ADDON_VERSION
+			))
+		# Translators: Text shown in a browseable message when an update is available without a modal wx dialog.
+		msg = _(
+			"WhatsApp Focus Walker update available!\n\n"
+			"Installed version: {current_version}\n"
+			"New version: {new_version}\n"
+			"Download link: {download_url}\n"
+			"Release page: {release_url}\n\n"
+			"{notes}"
+		).format(
+			current_version=ADDON_VERSION,
+			new_version=ver,
+			download_url=release.get("download_url") or release_url,
+			release_url=release_url,
+			notes=notes,
+		)
+		try:
+			# Translators: Title of the fallback browseable message showing an available update.
+			ui.browseableMessage(msg, _("WhatsApp Focus Walker Update ({version})").format(version=ver), isHtml=False)
+			if manual:
+				self._log_update_info(f"browseableMessage opened for {ver}")
+		except Exception as e:
+			if manual:
+				self._log_update_info(f"browseableMessage failed for {ver}: {type(e).__name__}: {e}")
+			ui.message(msg)
+
+	def _schedule_update_notification(self, release, manual=False):
+		if self._terminated:
+			return
+		old_timer = self._update_notify_timer
+		if old_timer is not None:
+			try:
+				old_timer.Stop()
+			except Exception:
+				pass
+			self._update_notify_timer = None
+		if manual:
+			self._log_update_info(f"scheduling update notification in {UPDATE_DIALOG_DELAY_MS} ms")
+		if wx is not None and hasattr(wx, "CallLater"):
+			try:
+				self._update_notify_timer = wx.CallLater(
+					UPDATE_DIALOG_DELAY_MS,
+					self._show_update_notification,
+					release,
+					manual,
+				)
+				return
+			except Exception as e:
+				if manual:
+					self._log_update_info(f"wx.CallLater failed ({type(e).__name__}: {e}), falling back to core.callLater")
+		try:
+			core.callLater(UPDATE_DIALOG_DELAY_MS, self._show_update_notification, release, manual)
+		except Exception as e:
+			if manual:
+				self._log_update_info(f"core.callLater failed for notification: {type(e).__name__}: {e}")
+
 	def _show_update_notification(self, release, manual=False):
+		self._update_notify_timer = None
 		if self._terminated:
 			return
 		# Translators: Fallback label when a new release version string is missing.
 		ver = release.get("version", _("new version"))
+		if manual:
+			self._log_update_info(f"attempting to open update dialog for {ver}")
 		if self._update_dialog_open:
 			if manual:
+				self._log_update_info("update dialog already open; speaking availability only")
 				# Translators: Spoken when a manual check finds a newer version while the update dialog is already open.
 				speak_now(_("New version {new_version} is available, you have {current_version}.").format(
 					new_version=ver, current_version=ADDON_VERSION
@@ -5796,35 +5934,28 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		notes = release.get("notes") or _("See the GitHub release page for full release notes.")
 		release_url = release.get("release_url") or GITHUB_RELEASES_PAGE
 		has_direct = bool(release.get("asset_name")) and str(release.get("download_url", "")).lower().endswith(".nvda-addon")
+
+		if wx is None or gui is None:
+			if manual:
+				self._log_update_info("wx/gui unavailable; using browseableMessage fallback")
+			self._show_update_browseable(ver, release, notes, release_url, announce=True, manual=manual)
+			return
+
+		if self._has_open_modal_window():
+			if manual:
+				self._log_update_info("modal window or popup detected; skipping modal dialog and using browseableMessage")
+			self._show_update_browseable(ver, release, notes, release_url, announce=True, manual=manual)
+			return
+
 		# Translators: Spoken when a newer add-on version is found on GitHub.
 		speak_now(_("New version {new_version} is available, you have {current_version}.").format(
 			new_version=ver, current_version=ADDON_VERSION
 		))
 
-		if wx is None or gui is None:
-			# Translators: Text shown in a browseable message when an update is available without wx dialogs.
-			msg = _(
-				"WhatsApp Focus Walker update available!\n\n"
-				"Installed version: {current_version}\n"
-				"New version: {new_version}\n"
-				"Download link: {download_url}\n"
-				"Release page: {release_url}\n\n"
-				"{notes}"
-			).format(
-				current_version=ADDON_VERSION,
-				new_version=ver,
-				download_url=release.get("download_url") or release_url,
-				release_url=release_url,
-				notes=notes,
-			)
-			try:
-				# Translators: Title of the fallback browseable message showing an available update.
-				ui.browseableMessage(msg, _("WhatsApp Focus Walker Update ({version})").format(version=ver), isHtml=False)
-			except Exception:
-				speak_now(msg)
-			return
-
 		self._update_dialog_open = True
+		dlg = None
+		popup_started = False
+		parent = None
 		try:
 			parent = getattr(gui, "mainFrame", None)
 			# Translators: Title of the dialog announcing a newer add-on release.
@@ -5889,17 +6020,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			btn_skip.Bind(wx.EVT_BUTTON, _on_skip)
 
 			try:
-				gui.mainFrame.prePopup()
+				if parent is not None and hasattr(parent, "prePopup"):
+					parent.prePopup()
+					popup_started = True
 			except Exception:
-				pass
+				popup_started = False
+
+			if manual:
+				self._log_update_info(f"update dialog opened for {ver}")
 			try:
 				choice = dlg.ShowModal()
 			finally:
-				try:
-					gui.mainFrame.postPopup()
-				except Exception:
-					pass
-				dlg.Destroy()
+				if popup_started:
+					try:
+						parent.postPopup()
+					except Exception:
+						pass
+					popup_started = False
+			if manual:
+				self._log_update_info(f"update dialog closed for {ver} (choice={choice})")
 
 			if choice == wx.ID_YES:
 				if has_direct:
@@ -5914,15 +6053,27 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				data["skipped_version"] = ver
 				save_update_state(data)
 				# Translators: Spoken after the user skips notifications for an update version.
-				speak_now(_("Skipped version {version}. You can check again anytime from NVDA Tools menu or Alt+Shift+U.").format(version=ver))
-		except Exception:
-			pass
+				speak_now(_("Skipped version {version}. You can check again anytime from NVDA Tools menu, Alt+Shift+U, or NVDA+Ctrl+U.").format(version=ver))
+		except Exception as e:
+			if manual:
+				self._log_update_info(f"update dialog failed for {ver}: {type(e).__name__}: {e}; using browseableMessage fallback")
+			self._show_update_browseable(ver, release, notes, release_url, announce=False, manual=manual)
 		finally:
+			if popup_started and parent is not None:
+				try:
+					parent.postPopup()
+				except Exception:
+					pass
+			if dlg is not None:
+				try:
+					dlg.Destroy()
+				except Exception:
+					pass
 			self._update_dialog_open = False
 
 	@script(
 		# Translators: Description shown in NVDA's Input Gestures dialog.
-		description=_("Check GitHub for a newer WhatsApp Focus Walker update (Alt+Shift+U)"),
+		description=_("Check GitHub for a newer WhatsApp Focus Walker update (Alt+Shift+U or NVDA+Ctrl+U)"),
 		category=CATEGORY,
 	)
 	def script_checkForUpdates(self, gesture):
