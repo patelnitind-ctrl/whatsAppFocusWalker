@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-"""WhatsApp Focus Walker 0.9.7 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.8 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -111,7 +111,7 @@ except Exception:  # pragma: no cover
 
 # Translators: Category name shown in NVDA Input Gestures and Settings dialogs.
 CATEGORY = _("WhatsApp Focus Walker")
-ADDON_VERSION = "0.9.7"
+ADDON_VERSION = "0.9.8"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -383,7 +383,7 @@ _USAGE_HINT_PATTERNS = (
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
 # Translators: Full Quick Help guide shown in a Browse Mode reading window when pressing Ctrl+F1 or Alt+Shift+H.
-HELP_TEXT = _("""WhatsApp Focus Walker 0.9.7 - Quick Help Guide
+HELP_TEXT = _("""WhatsApp Focus Walker 0.9.8 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -3636,7 +3636,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			prefix = _("Message")
 		return self._start_from(target, at_end=False, prefix=prefix, msg_list_node=msg_list_node)
 
-	def _apply_open_action(self, fg, token=None):
+	def _apply_open_action(self, fg, token=None, user_initiated=False):
 		"""Apply the user's 'When WhatsApp opens' setting (Do nothing by default)."""
 		if self._terminated:
 			return False
@@ -3651,10 +3651,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if action == "focus_edit":
 			return self._focus_message_field(cur_fg)
 		if action == "open_chat":
-			return self._open_full_chat_window(cur_fg)
+			return self._open_full_chat_window(cur_fg, user_initiated=user_initiated, token=token, retries_left=10)
 		return False
 
-	def _open_full_chat_window(self, fg):
+	def _open_full_chat_window(self, fg, user_initiated=False, token=None, retries_left=10):
+		if not user_initiated:
+			if self._terminated:
+				return False
+			if token is not None and token != self._open_poll_token:
+				return False
+			cur_fg = self._whatsapp_window() or fg
+			if cur_fg is None:
+				return False
+			fg = cur_fg
 		(_msg, kids), _chat = self._lists(fg, force=True)
 		lines = []
 		for m in list(kids)[:400]:
@@ -3662,16 +3671,30 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if t:
 				lines.append(t)
 		if not lines:
-			# Translators: Spoken when the full chat reading window cannot find any messages.
-			speak_now(_("Could not find chat messages. Press F11 to create a diagnostic dump."))
+			if user_initiated:
+				# Translators: Spoken when the full chat reading window cannot find any messages.
+				speak_now(_("Could not find chat messages. Press F11 to create a diagnostic dump."))
+			elif retries_left > 0:
+				try:
+					core.callLater(
+						500,
+						self._open_full_chat_window,
+						fg,
+						False,
+						token,
+						retries_left - 1,
+					)
+				except Exception:
+					pass
 			return False
 		try:
 			# Translators: Title of the Browse Mode reading window showing the full visible chat.
 			ui.browseableMessage("\n\n".join(lines), _("WhatsApp chat"), isHtml=False)
 			return True
 		except Exception:
-			# Translators: Spoken when opening the chat reading window fails.
-			speak_now(_("Could not open the chat reading window."))
+			if user_initiated:
+				# Translators: Spoken when opening the chat reading window fails.
+				speak_now(_("Could not open the chat reading window."))
 			return False
 
 	def _poll_opened_chat(self, fg, token, prev_title, prev_last_key, prev_count, attempts_left):
@@ -3693,13 +3716,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			or (len(kids) != prev_count)
 		)
 		if changed:
-			self._apply_open_action(cur_fg, token=token)
+			self._apply_open_action(cur_fg, token=token, user_initiated=False)
 			return
 		if attempts_left > 1:
 			core.callLater(350, self._poll_opened_chat, cur_fg, token, prev_title, prev_last_key, prev_count, attempts_left - 1)
 			return
 		if kids or action == "focus_edit":
-			self._apply_open_action(cur_fg, token=token)
+			self._apply_open_action(cur_fg, token=token, user_initiated=False)
 
 	def _schedule_post_open_action(self, fg):
 		"""If configured, watch non-blockingly for an opened chat and apply onOpenAction."""
@@ -4434,7 +4457,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._schedule_lists_refresh(obj, self._last_fg_hwnd_key)
 			if now_wa and not was_wa and get_setting("onOpenAction") != "do_nothing":
 				token = self._open_poll_token
-				core.callLater(500, self._apply_open_action, obj, token)
+				core.callLater(500, self._apply_open_action, obj, token, False)
 		except Exception:
 			pass
 		finally:
@@ -5133,7 +5156,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		fg = self._whatsapp_window()
 		if fg is None:
 			return self._pass_through(gesture)
-		self._open_full_chat_window(fg)
+		self._open_full_chat_window(fg, user_initiated=True)
 
 	@script(
 		# Translators: Description shown in NVDA's Input Gestures dialog.

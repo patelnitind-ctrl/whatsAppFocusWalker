@@ -744,7 +744,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.7", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.8", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
 				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
@@ -1680,19 +1680,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			{"tag_name": "v9.9.9-beta", "draft": True, "prerelease": True, "assets": []},
 			{"tag_name": "v0.9.4-beta", "draft": False, "prerelease": True, "assets": []},
 			{
-				"tag_name": "v0.9.8-beta",
+				"tag_name": "v0.9.9-beta",
 				"draft": False,
 				"prerelease": True,
-				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.8-beta",
+				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.9-beta",
 				"assets": [{
-					"name": "whatsAppFocusWalker-0.9.8.nvda-addon",
-					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.8-beta/whatsAppFocusWalker-0.9.8.nvda-addon",
+					"name": "whatsAppFocusWalker-0.9.9.nvda-addon",
+					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.9-beta/whatsAppFocusWalker-0.9.9.nvda-addon",
 				}],
 			},
 		]
 		rel = mod.parse_release_payload(payload)
 		self.assertIsNotNone(rel)
-		self.assertEqual(rel["version"], "v0.9.8-beta")
+		self.assertEqual(rel["version"], "v0.9.9-beta")
 
 		# Detailed fetch retries once on network error, falls back to /latest, and reports errors cleanly.
 		orig_fetch_json = mod._fetch_release_json
@@ -1706,7 +1706,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 
 			mod._fetch_release_json = _flaky
 			got, err = mod.fetch_latest_release_detailed(retry_delay=0.0)
-			self.assertEqual(got["version"], "v0.9.8-beta")
+			self.assertEqual(got["version"], "v0.9.9-beta")
 			self.assertEqual(err, "")
 			self.assertEqual(calls[0], mod.GITHUB_RELEASES_API)
 			self.assertEqual(calls[2], mod.GITHUB_LATEST_RELEASE_API)
@@ -1763,8 +1763,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.plugin._update_dialog_open = False
-				self.assertTrue(any(f"New version v0.9.8-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
-				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.8-beta")
+				self.assertTrue(any(f"New version v0.9.9-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.9-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -2074,6 +2074,58 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(len(state["messages"]), 1)
 		self.assertIn("Truncated text only", state["messages"][0])
 		self.assertIn("Could not expand. Reading what is shown.", state["messages"][0])
+
+	def test_startup_open_chat_empty_tree_retries_silently_without_f11(self):
+		orig_action = mod.get_setting("onOpenAction")
+		empty_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root")
+		empty_fg.windowHandle = 9001
+		try:
+			mod.set_setting("onOpenAction", "open_chat")
+			state["fg"] = empty_fg
+			state["focus"] = empty_fg
+			state["messages"].clear()
+			state["browseable"].clear()
+			state["call_later"].clear()
+			self.plugin._invalidate_cache()
+			token = self.plugin._open_poll_token
+
+			self.assertFalse(self.plugin._apply_open_action(empty_fg, token=token))
+			retries = 0
+			delays = []
+			while state["call_later"]:
+				delay, fn, args, kw = state["call_later"].pop(0)
+				delays.append(delay)
+				fn(*args, **kw)
+				retries += 1
+
+			self.assertEqual(retries, 10)
+			self.assertEqual(delays, [500] * 10)
+			self.assertEqual(state["messages"], [])
+			self.assertEqual(state["browseable"], [])
+			for msg in state["messages"]:
+				self.assertNotIn("F11", msg)
+				self.assertNotIn("Could not find chat messages", msg)
+		finally:
+			mod.set_setting("onOpenAction", orig_action)
+
+	def test_f4_read_chat_empty_tree_speaks_f11_message(self):
+		empty_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root")
+		empty_fg.windowHandle = 9002
+		state["fg"] = empty_fg
+		state["focus"] = empty_fg
+		state["messages"].clear()
+		state["browseable"].clear()
+		state["call_later"].clear()
+		self.plugin._invalidate_cache()
+
+		self.plugin.script_readChat(FakeGesture("kb:f4"))
+
+		self.assertEqual(
+			state["messages"],
+			["Could not find chat messages. Press F11 to create a diagnostic dump."],
+		)
+		self.assertEqual(state["browseable"], [])
+		self.assertEqual(state["call_later"], [])
 
 
 if __name__ == "__main__":
