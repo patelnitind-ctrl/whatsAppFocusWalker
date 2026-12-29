@@ -49,6 +49,7 @@ class FakeRole(IntEnum):
 	HEADING = 34
 	DATAITEM = 35
 	SECTION = 36
+	GRAPHIC = 37
 
 
 class FakeState(IntEnum):
@@ -744,7 +745,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.11", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.12", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
 				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
@@ -1488,6 +1489,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			Button=lambda *a, **kw: _FakeCtrl(None, **kw),
 			SpinCtrl=lambda *a, **kw: _FakeCtrl(kw.get("initial", 5), **kw),
 			StaticText=lambda *a, **kw: _FakeCtrl(kw.get("label", ""), **kw),
+			TextCtrl=lambda *a, **kw: _FakeCtrl("", **kw),
 			EVT_BUTTON=1,
 			ALL=0,
 			EXPAND=0,
@@ -1686,19 +1688,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			{"tag_name": "v9.9.9-beta", "draft": True, "prerelease": True, "assets": []},
 			{"tag_name": "v0.9.4-beta", "draft": False, "prerelease": True, "assets": []},
 			{
-				"tag_name": "v0.9.12-beta",
+				"tag_name": "v0.9.13-beta",
 				"draft": False,
 				"prerelease": True,
-				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.12-beta",
+				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.13-beta",
 				"assets": [{
-					"name": "whatsAppFocusWalker-0.9.12.nvda-addon",
-					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.12-beta/whatsAppFocusWalker-0.9.12.nvda-addon",
+					"name": "whatsAppFocusWalker-0.9.13.nvda-addon",
+					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.13-beta/whatsAppFocusWalker-0.9.13.nvda-addon",
 				}],
 			},
 		]
 		rel = mod.parse_release_payload(payload)
 		self.assertIsNotNone(rel)
-		self.assertEqual(rel["version"], "v0.9.12-beta")
+		self.assertEqual(rel["version"], "v0.9.13-beta")
 
 		# Detailed fetch retries once on network error, falls back to /latest, and reports errors cleanly.
 		orig_fetch_json = mod._fetch_release_json
@@ -1712,7 +1714,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 
 			mod._fetch_release_json = _flaky
 			got, err = mod.fetch_latest_release_detailed(retry_delay=0.0)
-			self.assertEqual(got["version"], "v0.9.12-beta")
+			self.assertEqual(got["version"], "v0.9.13-beta")
 			self.assertEqual(err, "")
 			self.assertEqual(calls[0], mod.GITHUB_RELEASES_API)
 			self.assertEqual(calls[2], mod.GITHUB_LATEST_RELEASE_API)
@@ -1769,8 +1771,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.plugin._update_dialog_open = False
-				self.assertTrue(any(f"New version v0.9.12-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
-				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.12-beta")
+				self.assertTrue(any(f"New version v0.9.13-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.13-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -2245,21 +2247,21 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			orig_state_path = mod._update_state_path
 			orig_fetch_det = mod.fetch_latest_release_detailed
 			state_file = os.path.join(tmp, "state.json")
-			rel_12 = {
-				"version": "v0.9.12-beta",
-				"tag_name": "v0.9.12-beta",
-				"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.12-beta",
-				"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.12-beta/whatsAppFocusWalker-0.9.12.nvda-addon",
-				"asset_name": "whatsAppFocusWalker-0.9.12.nvda-addon",
-				"notes": "Test release 12",
+			rel_13 = {
+				"version": "v0.9.13-beta",
+				"tag_name": "v0.9.13-beta",
+				"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.13-beta",
+				"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.13-beta/whatsAppFocusWalker-0.9.13.nvda-addon",
+				"asset_name": "whatsAppFocusWalker-0.9.13.nvda-addon",
+				"notes": "Test release 13",
 			}
-			rel_13 = dict(rel_12, version="v0.9.13-beta", tag_name="v0.9.13-beta")
+			rel_14 = dict(rel_13, version="v0.9.14-beta", tag_name="v0.9.14-beta")
 			try:
 				mod._update_state_path = lambda: state_file
 				mod.save_update_state({"last_check": 0.0, "skipped_version": "", "notified_version": ""})
 
-				# First auto-check announces v0.9.12-beta and persists notified_version.
-				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_12, "")
+				# First auto-check announces v0.9.13-beta and persists notified_version.
+				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_13, "")
 				state["messages"].clear()
 				state["browseable"].clear()
 				state["call_later"].clear()
@@ -2268,10 +2270,10 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.12-beta", state["messages"][0])
-				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.12-beta")
+				self.assertIn("v0.9.13-beta", state["messages"][0])
+				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.13-beta")
 
-				# Second auto-check for the same v0.9.12-beta stays completely silent.
+				# Second auto-check for the same v0.9.13-beta stays completely silent.
 				state["messages"].clear()
 				state["browseable"].clear()
 				self.plugin._update_worker(manual=False)
@@ -2281,21 +2283,21 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertEqual(state["messages"], [])
 				self.assertEqual(state["browseable"], [])
 
-				# Manual check still reports v0.9.12-beta even after it was auto-notified.
+				# Manual check still reports v0.9.13-beta even after it was auto-notified.
 				state["messages"].clear()
 				self.plugin._update_worker(manual=True)
 				while state["call_later"]:
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.12-beta", state["messages"][0])
+				self.assertIn("v0.9.13-beta", state["messages"][0])
 
 				# Skipped version still suppresses auto-check.
 				st = mod.load_update_state()
-				st["skipped_version"] = "v0.9.13-beta"
-				st["notified_version"] = "v0.9.12-beta"
+				st["skipped_version"] = "v0.9.14-beta"
+				st["notified_version"] = "v0.9.13-beta"
 				mod.save_update_state(st)
-				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_13, "")
+				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_14, "")
 				state["messages"].clear()
 				self.plugin._update_worker(manual=False)
 				while state["call_later"]:
@@ -2312,8 +2314,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.13-beta", state["messages"][0])
-				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.13-beta")
+				self.assertIn("v0.9.14-beta", state["messages"][0])
+				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.14-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -2329,11 +2331,11 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(mod.UPDATE_DIALOG_DELAY_MS, 500)
 
 		rel = {
-			"version": "v0.9.12-beta",
-			"tag_name": "v0.9.12-beta",
-			"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.12-beta",
-			"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.12-beta/whatsAppFocusWalker-0.9.12.nvda-addon",
-			"asset_name": "whatsAppFocusWalker-0.9.12.nvda-addon",
+			"version": "v0.9.13-beta",
+			"tag_name": "v0.9.13-beta",
+			"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.13-beta",
+			"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.13-beta/whatsAppFocusWalker-0.9.13.nvda-addon",
+			"asset_name": "whatsAppFocusWalker-0.9.13.nvda-addon",
 			"notes": "Fix NVDA crash on update check",
 		}
 		orig_wx = mod.wx
@@ -2471,7 +2473,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				wx_timers[0].fn(*wx_timers[0].args, **wx_timers[0].kwargs)
 				self.assertEqual(len(created_dialogs), 0)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.12-beta", state["messages"][0])
+				self.assertIn("v0.9.13-beta", state["messages"][0])
 				self.assertEqual(len(state["browseable"]), 1)
 				self.assertIn("Fix NVDA crash on update check", state["browseable"][0][1])
 				self.assertIn(rel["download_url"], state["browseable"][0][1])
@@ -2528,6 +2530,297 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				mod.log = orig_log
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
+
+	def test_v012_all_new_settings_default_off(self):
+		conf = sys.modules["config"].conf
+		conf.clear()
+		self.assertEqual(mod.get_setting("onOpenAction"), "do_nothing")
+		self.assertIn("first_unread", mod.OPEN_ACTION_VALUES)
+		self.assertIs(mod.get_setting("announceChatClosed"), False)
+		self.assertIs(mod.get_setting("callShortcuts"), False)
+		self.assertEqual(mod.get_setting("callAcceptWords"), "Accept, Answer")
+		self.assertEqual(mod.get_setting("callDeclineWords"), "Decline, Reject")
+		self.assertIs(mod.get_setting("announceUnreadCount"), False)
+		self.assertIs(mod.get_setting("readAlbumCaptions"), False)
+		self.assertIs(mod.get_setting("chatFilterEnabled"), False)
+		self.assertEqual(mod.get_setting("chatFilterMode"), "all")
+		# Invalid filter mode safely falls back to "all".
+		mod.set_setting("chatFilterMode", "bogus")
+		self.assertEqual(mod.get_setting("chatFilterMode"), "all")
+
+	def test_v012_feature1_open_chat_at_first_unread_or_silent_edit(self):
+		orig_action = mod.get_setting("onOpenAction")
+		try:
+			mod.set_setting("onOpenAction", "first_unread")
+			# 1. With an unread divider + message -> focuses first unread message.
+			self.tree.msg_list.children = []
+			m_old = self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "Rahul: Old msg, 10:00 AM", app="whatsapp.root"))
+			divider = self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "1 unread message", app="whatsapp.root"))
+			m_unread = self.tree.msg_list.add_child(FakeObj(FakeRole.LISTITEM, "Rahul: New unread msg, 10:05 AM", app="whatsapp.root", states={FakeState.FOCUSABLE}))
+			self.plugin._invalidate_cache()
+			state["messages"].clear()
+			self.assertTrue(self.plugin._apply_open_action(self.tree.fg))
+			self.assertIs(self.plugin._container, m_unread)
+			self.assertIs(state["focus"], m_unread)
+			self.assertTrue(any("First unread message" in m for m in state["messages"]))
+
+			# 2. Without unread messages -> silently focuses message edit box (speaks nothing!).
+			self.tree.msg_list.children = [m_old]
+			m_old.next = None
+			self.plugin._invalidate_cache()
+			state["messages"].clear()
+			self.assertTrue(self.plugin._apply_open_action(self.tree.fg))
+			self.assertIs(state["focus"], self.tree.edit)
+			self.assertEqual(state["messages"], [])
+		finally:
+			mod.set_setting("onOpenAction", orig_action)
+
+	def test_v012_feature2_announce_chat_closed_not_on_popup(self):
+		orig_setting = mod.get_setting("announceChatClosed")
+		try:
+			mod.set_setting("announceChatClosed", True)
+			self.plugin._lists(self.tree.fg)
+
+			# Popup / menu Escape must NOT say "Chat is now closed".
+			popup = FakeObj(FakeRole.POPUPMENU, "Options", app="whatsapp.root")
+			popup.parent = self.tree.fg
+			state["focus"] = popup
+			state["messages"].clear()
+			state["call_later"].clear()
+			self.plugin.script_smartEscape(FakeGesture("kb:escape"))
+			self.assertEqual(state["messages"], [])
+			self.assertEqual(state["call_later"], [])
+
+			# Closing from message area back to chat list announces "Chat is now closed".
+			state["focus"] = self.tree.m1
+			state["messages"].clear()
+			self.plugin.script_smartEscape(FakeGesture("kb:escape"))
+			self.assertTrue(any("Chat is now closed" in m for m in state["messages"]))
+
+			# Default OFF must never announce "Chat is now closed".
+			mod.set_setting("announceChatClosed", False)
+			state["focus"] = self.tree.m1
+			state["messages"].clear()
+			self.plugin.script_smartEscape(FakeGesture("kb:escape"))
+			self.assertFalse(any("Chat is now closed" in m for m in state["messages"]))
+		finally:
+			mod.set_setting("announceChatClosed", orig_setting)
+
+	def test_v012_feature3_tools_submenu_launch_and_force_close(self):
+		orig_installed = mod.is_whatsapp_package_installed
+		orig_startfile = getattr(mod.os, "startfile", None)
+		orig_confirm = self.plugin._confirm_force_close
+		orig_fc = mod.force_close_whatsapp_variant
+		launched = []
+		try:
+			mod.is_whatsapp_package_installed = lambda variant: variant == "stable"
+			mod.os.startfile = lambda target: launched.append(target)
+
+			# Stable launches via AUMID.
+			state["messages"].clear()
+			self.plugin._on_menu_launch_whatsapp("stable")
+			self.assertEqual(launched, [f"shell:AppsFolder\\{mod.WHATSAPP_STABLE_AUMID}"])
+			self.assertTrue(any("Launching WhatsApp (Stable)." in m for m in state["messages"]))
+
+			# Beta not installed reports clearly.
+			state["messages"].clear()
+			self.plugin._on_menu_launch_whatsapp("beta")
+			self.assertTrue(any("not installed" in m.lower() for m in state["messages"]))
+
+			# Force close respects cancel (No) and proceeds on Yes.
+			fc_calls = []
+			mod.force_close_whatsapp_variant = lambda variant: (fc_calls.append(variant) or (2, "closed", "Stable"))
+			self.plugin._confirm_force_close = lambda label: False
+			state["messages"].clear()
+			self.plugin._on_menu_force_close_whatsapp("stable")
+			self.assertEqual(fc_calls, [])
+			self.assertEqual(state["messages"], [])
+
+			self.plugin._confirm_force_close = lambda label: True
+			self.plugin._on_menu_force_close_whatsapp("stable")
+			self.assertEqual(fc_calls, ["stable"])
+			self.assertTrue(any("Closed WhatsApp (Stable)." in m for m in state["messages"]))
+		finally:
+			mod.is_whatsapp_package_installed = orig_installed
+			if orig_startfile is None:
+				try:
+					delattr(mod.os, "startfile")
+				except Exception:
+					pass
+			else:
+				mod.os.startfile = orig_startfile
+			self.plugin._confirm_force_close = orig_confirm
+			mod.force_close_whatsapp_variant = orig_fc
+
+	def test_v012_feature4_call_shortcuts_active_guard_and_custom_words(self):
+		orig_on = mod.get_setting("callShortcuts")
+		orig_acc = mod.get_setting("callAcceptWords")
+		orig_dec = mod.get_setting("callDeclineWords")
+		try:
+			state["fg"] = self.tree.fg
+			state["focus"] = self.tree.m1
+			# Shortcuts registered in WhatsApp.
+			self.assertEqual(self.plugin.getScript(FakeGesture("kb:control+alt+a")).__name__, "script_acceptCall")
+			self.assertEqual(self.plugin.getScript(FakeGesture("kb:control+alt+d")).__name__, "script_declineCall")
+
+			# Default OFF passes keys straight through!
+			mod.set_setting("callShortcuts", False)
+			g_a = FakeGesture("kb:control+alt+a")
+			self.plugin.script_acceptCall(g_a)
+			self.assertEqual(g_a.sent, 1)
+
+			# Enabled with no incoming call -> speaks "No incoming call found."
+			mod.set_setting("callShortcuts", True)
+			call_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root")
+			state["fg"] = call_fg
+			state["messages"].clear()
+			self.plugin.script_acceptCall(FakeGesture("kb:control+alt+a"))
+			self.assertTrue(any("No incoming call found" in m for m in state["messages"]))
+
+			# Active call present -> refuses to accept.
+			end_btn = call_fg.add_child(FakeObj(FakeRole.BUTTON, "End call", app="whatsapp.root"))
+			state["messages"].clear()
+			self.plugin.script_acceptCall(FakeGesture("kb:control+alt+a"))
+			self.assertTrue(any("already in progress" in m.lower() for m in state["messages"]))
+			self.assertEqual(end_btn.action_count, 0)
+
+			# Custom localized button words work for accept and decline.
+			call_fg.children = []
+			acc_btn = call_fg.add_child(FakeObj(FakeRole.BUTTON, "स्वीकार", app="whatsapp.root"))
+			dec_btn = call_fg.add_child(FakeObj(FakeRole.BUTTON, "अस्वीकार", app="whatsapp.root"))
+			mod.set_setting("callAcceptWords", "स्वीकार, उत्तर")
+			mod.set_setting("callDeclineWords", "अस्वीकार")
+			state["messages"].clear()
+			self.plugin.script_acceptCall(FakeGesture("kb:control+alt+a"))
+			self.assertEqual(acc_btn.action_count, 1)
+			self.assertTrue(any("Accepted call" in m for m in state["messages"]))
+
+			state["messages"].clear()
+			self.plugin.script_declineCall(FakeGesture("kb:control+alt+d"))
+			self.assertEqual(dec_btn.action_count, 1)
+			self.assertTrue(any("Declined call" in m for m in state["messages"]))
+		finally:
+			mod.set_setting("callShortcuts", orig_on)
+			mod.set_setting("callAcceptWords", orig_acc)
+			mod.set_setting("callDeclineWords", orig_dec)
+
+	def test_v012_feature5_unread_count_event_rate_limited(self):
+		orig_on = mod.get_setting("announceUnreadCount")
+		try:
+			hdr = FakeObj(FakeRole.HEADER, "3 unread chats", app="whatsapp.root")
+			self.plugin._last_unread_count = None
+			self.plugin._last_unread_announce_ts = 0.0
+
+			# Default OFF does nothing.
+			mod.set_setting("announceUnreadCount", False)
+			state["messages"].clear()
+			self.plugin.event_nameChange(hdr, lambda: None)
+			self.assertEqual(state["messages"], [])
+
+			# Enabled announces "3 unread chats".
+			mod.set_setting("announceUnreadCount", True)
+			state["messages"].clear()
+			self.plugin.event_nameChange(hdr, lambda: None)
+			self.assertEqual(state["messages"], ["3 unread chats"])
+
+			# Same count does NOT repeat.
+			state["messages"].clear()
+			self.plugin._last_unread_announce_ts = mod.time.time() - 5.0
+			self.plugin.event_nameChange(hdr, lambda: None)
+			self.assertEqual(state["messages"], [])
+
+			# Changed count within 2 seconds is suppressed.
+			hdr.name = "4 unread chats"
+			self.plugin._last_unread_announce_ts = mod.time.time()
+			self.plugin.event_nameChange(hdr, lambda: None)
+			self.assertEqual(state["messages"], [])
+
+			# Changed count after 2 seconds announces.
+			self.plugin._last_unread_announce_ts = mod.time.time() - 2.5
+			self.plugin.event_nameChange(hdr, lambda: None)
+			self.assertEqual(state["messages"], ["4 unread chats"])
+		finally:
+			mod.set_setting("announceUnreadCount", orig_on)
+
+	def test_v012_feature6_photo_album_caption_optional(self):
+		album = FakeObj(FakeRole.LISTITEM, "Rahul: 4 photos, 10:20 AM", app="whatsapp.root")
+		album.add_child(FakeObj(FakeRole.GRAPHIC, "Photo 1", app="whatsapp.root"))
+		album.add_child(FakeObj(FakeRole.GRAPHIC, "Photo 2", app="whatsapp.root"))
+		album.add_child(FakeObj(FakeRole.STATICTEXT, "Trip memories from Goa", app="whatsapp.root"))
+		album.add_child(FakeObj(FakeRole.STATICTEXT, "10:20 AM", app="whatsapp.root"))
+
+		# OFF: no "Caption:" prefix added.
+		plain = mod.message_text(album, read_album_captions=False)
+		self.assertNotIn("Caption:", plain)
+
+		# ON: caption is prefixed with "Caption:".
+		with_cap = mod.message_text(album, read_album_captions=True)
+		self.assertIn("Caption: Trip memories from Goa", with_cap)
+
+		# Album with NO caption adds nothing extra.
+		no_cap_album = FakeObj(FakeRole.LISTITEM, "Rahul: 4 photos, 10:25 AM", app="whatsapp.root")
+		no_cap_album.add_child(FakeObj(FakeRole.GRAPHIC, "Photo 1", app="whatsapp.root"))
+		no_cap_album.add_child(FakeObj(FakeRole.GRAPHIC, "Photo 2", app="whatsapp.root"))
+		no_cap_album.add_child(FakeObj(FakeRole.STATICTEXT, "10:25 AM", app="whatsapp.root"))
+		no_cap_txt = mod.message_text(no_cap_album, read_album_captions=True)
+		self.assertNotIn("Caption:", no_cap_txt)
+
+	def test_v012_feature7_optional_chat_filter_arrow_only(self):
+		orig_on = mod.get_setting("chatFilterEnabled")
+		orig_mode = mod.get_setting("chatFilterMode")
+		try:
+			c_priv = FakeObj(FakeRole.LISTITEM, "Rahul, Hello bhai, 10:15 AM", app="whatsapp.root")
+			c_grp = FakeObj(FakeRole.LISTITEM, "Family Group, ~Mom: Lunch ready, 10:16 AM", app="whatsapp.root")
+			c_chan = FakeObj(FakeRole.LISTITEM, "Tech News channel, 5K followers, 10:17 AM", app="whatsapp.root")
+			c_unread = FakeObj(FakeRole.LISTITEM, "Priya, 2 unread messages, 10:18 AM", app="whatsapp.root")
+			self.tree.chat_list.children = [c_priv, c_grp, c_chan, c_unread]
+			for c in self.tree.chat_list.children:
+				c.parent = self.tree.chat_list
+			self.plugin._invalidate_cache()
+			self.plugin._lists(self.tree.fg)
+
+			# Default OFF: Down arrow passes straight through (no filtering!).
+			mod.set_setting("chatFilterEnabled", False)
+			mod.set_setting("chatFilterMode", "groups")
+			state["focus"] = c_priv
+			g_down = FakeGesture("kb:downArrow")
+			self.plugin.script_arrowDown(g_down)
+			self.assertEqual(g_down.sent, 1)
+
+			# Enabled ("groups"): Down from c_priv jumps straight to c_grp, leaving WhatsApp's 4 rows untouched.
+			mod.set_setting("chatFilterEnabled", True)
+			mod.set_setting("chatFilterMode", "groups")
+			state["focus"] = c_priv
+			g_down2 = FakeGesture("kb:downArrow")
+			self.plugin.script_arrowDown(g_down2)
+			self.assertEqual(g_down2.sent, 0)
+			self.assertIs(state["focus"], c_grp)
+			self.assertEqual(len(self.tree.chat_list.children), 4)
+
+			# Enabled ("unread"): Down from c_priv jumps straight to c_unread.
+			mod.set_setting("chatFilterMode", "unread")
+			state["focus"] = c_priv
+			self.plugin.script_arrowDown(FakeGesture("kb:downArrow"))
+			self.assertIs(state["focus"], c_unread)
+
+			# Enabled ("channels"): Up from c_unread jumps to c_chan.
+			mod.set_setting("chatFilterMode", "channels")
+			self.plugin.script_arrowUp(FakeGesture("kb:upArrow"))
+			self.assertIs(state["focus"], c_chan)
+
+			# Immediate speech announcement when toggling on/off.
+			state["messages"].clear()
+			self.plugin.apply_chat_filter(True, "groups")
+			self.assertEqual(state["messages"], ["Groups only filter on."])
+			state["messages"].clear()
+			self.plugin.apply_chat_filter(False, "groups")
+			self.assertEqual(state["messages"], ["Filter off, all chats."])
+
+			# Works alongside Alt+Shift+P phone filter.
+			self.assertEqual(self.plugin.getScript(FakeGesture("kb:alt+shift+p")).__name__, "script_togglePhoneFilter")
+		finally:
+			mod.set_setting("chatFilterEnabled", orig_on)
+			mod.set_setting("chatFilterMode", orig_mode)
 
 
 if __name__ == "__main__":

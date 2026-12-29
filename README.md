@@ -2,13 +2,13 @@
 
 **WhatsApp Focus Walker** is a safe, all-in-one NVDA add-on for the Microsoft Store **WhatsApp Desktop (WebView2)** app. Navigate simply like a website using **Arrow keys, Tab, Enter, Space, Escape, and three easy Space combinations** — combining a **phone-number login pairing code reader** with the best pure-NVDA features from **WhatsAppNG (WhatsApp Desktop accessibility enhancements)**, **WhatsApp Desktop Enhancer**, and **WhatsApp Companion**.
 
-> **Status: Public Beta (`v0.9.11-beta`)** — Automated checks pass on real Windows (`x86` Python 3.11 and `x64` Python 3.13). Share testing feedback in **[GitHub Issues](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)**!
+> **Status: Public Beta (`v0.9.12-beta`)** — Automated checks pass on real Windows (`x86` Python 3.11 and `x64` Python 3.13). Share testing feedback in **[GitHub Issues](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)**!
 
 ---
 
 ## Download & Install
 
-1. Go to **[Releases](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases)** and download **`whatsAppFocusWalker-0.9.11.nvda-addon`** (no GitHub login required).
+1. Go to **[Releases](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases)** and download **`whatsAppFocusWalker-0.9.12.nvda-addon`** (no GitHub login required).
 2. Press **Enter** (or double-click) the file in Windows File Explorer.
 3. Confirm installation and restart NVDA when prompted.
 4. **Automatic Updates:** Once installed, WhatsApp Focus Walker automatically checks GitHub when NVDA starts (after 20 seconds) and when the WhatsApp window opens (with a 2-minute safety gap between automatic checks), skips drafts and picks the highest published version, retries transient network errors (`URLError`, timeout, HTTP 5xx) after 2 minutes up to 3 total attempts, notifies each new version once (respecting **Skip This Version**), speaks every manual check outcome (*Checking for updates*, *New version X is available*, *You are up to date*, or the exact network/HTTP error), delays the update dialog safely (`wx.CallLater`, 500 ms), falls back to a Browse Mode message when a modal dialog/popup is already open, and offers one-click **Download & Install**. Manual checks run immediately with no gap via **NVDA Menu > Preferences > Settings > WhatsApp Focus Walker > Check for updates now**, **`Alt + Shift + U`**, **`NVDA + Ctrl + Shift + U`**, or **NVDA Menu > Tools > Check for WhatsApp Focus Walker updates**.
@@ -21,11 +21,18 @@
 
 Open **NVDA Menu > Preferences > Settings > WhatsApp Focus Walker** (all saved via `config.conf`, keyboard-operable):
 
-- **When WhatsApp opens (also after opening a chat):** *Do nothing* (**default**), *Focus the message edit box*, or *Open the full chat*.
+- **When WhatsApp opens (also after opening a chat):** *Do nothing* (**default**), *Focus the message edit box*, *Open the full chat*, or *Open the chat at the first unread message* (falls back silently to the message box if no unread message is found).
 - **Automatically check for updates:** **On** by default (checks GitHub on NVDA startup and when WhatsApp opens with a 2-minute safety gap; retries transient network errors up to 3 attempts; notifies each new version once and skips versions you chose to skip). When off, checks only on request.
-- **Check for updates now** button: matches `Alt + Shift + U` and the NVDA Tools menu entry.
+- **Check for updates now** button: matches `Alt + Shift + U`, `NVDA + Ctrl + Shift + U`, and the NVDA Tools menu entry.
 - **Show all chats in the chat list:** **On** by default (nothing may filter, hide, or reorder chats).
 - **Cache lifetime (seconds):** **5** by default (range `1`–`120`, typed values clamped, applied immediately on save with no restart). The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired or cold, keys never block waiting for a scan: they serve the previous entry immediately and refresh in bounded `~18 ms` `core.callLater` slices (`<= 50 ms` max main-thread slice) in the background. List and row detection handles `Microsoft.UI.Content.DesktopChildSiteBridge` wrappers, `Row` / `DataItem` / `ListItem` roles, `Section` containers, and named children carrying sender and timestamp even when their role is unknown, across any interface language and text direction.
+- **Optional Features (ALL default OFF — zero behavior change until you enable them):**
+  - **Announce when a chat is closed:** **Off** by default. Speaks `"Chat is now closed"` when `Escape` closes a private chat, group, channel, or community (never when closing a popup or menu).
+  - **Call shortcuts (`Ctrl + Alt + A` accept, `Ctrl + Alt + D` decline):** **Off** by default. Guards against accepting while a call is already active, speaks `"No incoming call found."` when none exists, and supports customizable comma-separated button names (default: `Accept, Answer` / `Decline, Reject`).
+  - **Announce total unread chats:** **Off** by default. Listens to `event_nameChange` on the chat-list header and speaks count changes (e.g. `"3 unread chats"`) at most once every 2 seconds.
+  - **Read album captions:** **Off** by default. Prefixes photo album captions with `"Caption:"` when present; adds nothing extra when there is no caption.
+  - **Chat filter (arrow navigation only):** **Off** by default. Choose *All chats* (default), *Private chats only*, *Groups only*, *Channels only*, or *Unread only*. Applies **only** to the add-on's `Down` / `Up` navigation without hiding, limiting, or reordering WhatsApp's own chat list; takes effect immediately on save and works alongside `Alt + Shift + P`.
+- **NVDA Menu > Tools > WhatsApp Focus Walker submenu** (always available, manual only): *Launch WhatsApp (Stable)*, *Launch WhatsApp Beta*, *Force close WhatsApp (Stable)* (confirmation dialog first), and *Force close WhatsApp (Beta)* (confirmation dialog first).
 
 ---
 

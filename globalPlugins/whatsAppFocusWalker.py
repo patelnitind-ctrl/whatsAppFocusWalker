@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-"""WhatsApp Focus Walker 0.9.11 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.12 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -34,13 +34,19 @@ Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and 
 - Escape: close menus/dialogs, or go back to Chat List from messages.
 - NVDA Menu > Preferences > Settings > WhatsApp Focus Walker:
   - When WhatsApp opens (also after opening a chat): Do nothing (default),
-    Focus the message edit box, or Open the full chat.
+    Focus the message edit box, Open the full chat, or Open the chat at the
+    first unread message.
   - Automatically check for updates (on by default; checks on NVDA startup and
     when WhatsApp opens with a 2-minute safety gap, retries transient network
     errors up to 3 total attempts, and notifies each version once, plus
     "Check for updates now" button, Alt+Shift+U, and NVDA+Ctrl+Shift+U).
   - Show all chats in the chat list (on by default; never filters, hides, or reorders chats).
   - Cache lifetime (seconds): default 5 (range 1-120), applied immediately on save.
+  - Optional features (ALL default OFF): announce when a chat is closed, call
+    shortcuts (Ctrl+Alt+A accept / Ctrl+Alt+D decline with customizable button names),
+    announce total unread chats, read photo album captions, and arrow-only chat filter.
+- NVDA Menu > Tools > WhatsApp Focus Walker submenu: launch or force close
+  WhatsApp Stable / Beta (with confirmation before closing).
 
 Zero interference in any other app (Chrome, Edge, Notepad, Explorer, etc.).
 """
@@ -118,11 +124,18 @@ except Exception:  # pragma: no cover
 
 # Translators: Category name shown in NVDA Input Gestures and Settings dialogs.
 CATEGORY = _("WhatsApp Focus Walker")
-ADDON_VERSION = "0.9.11"
+ADDON_VERSION = "0.9.12"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
 CACHE_TTL_MAX = 120
+CALL_ACCEPT_DEFAULT = "Accept, Answer"
+CALL_DECLINE_DEFAULT = "Decline, Reject"
+UNREAD_ANNOUNCE_GAP_SEC = 2.0
+WHATSAPP_STABLE_PREFIX = "5319275A.WhatsAppDesktop"
+WHATSAPP_STABLE_AUMID = "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"
+WHATSAPP_BETA_PREFIX = "5319275A.51895FA4EA97F"
+WHATSAPP_BETA_AUMID = "5319275A.51895FA4EA97F_cv1g1gvanyjgm!App"
 OPEN_ACTION_CHOICES = (
 	# Translators: Option label in settings for doing nothing when WhatsApp or a chat opens.
 	("do_nothing", _("Do nothing")),
@@ -130,19 +143,60 @@ OPEN_ACTION_CHOICES = (
 	("focus_edit", _("Focus the message edit box")),
 	# Translators: Option label in settings for opening the full chat reading window when WhatsApp or a chat opens.
 	("open_chat", _("Open the full chat")),
+	# Translators: Option label in settings for opening a chat at the first unread message.
+	("first_unread", _("Open the chat at the first unread message")),
 )
 OPEN_ACTION_VALUES = tuple(k for k, _label in OPEN_ACTION_CHOICES)
+CHAT_FILTER_CHOICES = (
+	# Translators: Chat filter mode label showing all chats during arrow navigation.
+	("all", _("All chats")),
+	# Translators: Chat filter mode label showing only private chats during arrow navigation.
+	("private", _("Private chats only")),
+	# Translators: Chat filter mode label showing only group chats during arrow navigation.
+	("groups", _("Groups only")),
+	# Translators: Chat filter mode label showing only channels during arrow navigation.
+	("channels", _("Channels only")),
+	# Translators: Chat filter mode label showing only unread chats during arrow navigation.
+	("unread", _("Unread only")),
+)
+CHAT_FILTER_VALUES = tuple(k for k, _label in CHAT_FILTER_CHOICES)
+CHAT_FILTER_LABELS = dict(CHAT_FILTER_CHOICES)
+_BOOL_SETTINGS = (
+	"autoCheckUpdates",
+	"showAllChats",
+	"announceChatClosed",
+	"callShortcuts",
+	"announceUnreadCount",
+	"readAlbumCaptions",
+	"chatFilterEnabled",
+)
 CONF_SPEC = {
-	"onOpenAction": "option('do_nothing', 'focus_edit', 'open_chat', default='do_nothing')",
+	"onOpenAction": "option('do_nothing', 'focus_edit', 'open_chat', 'first_unread', default='do_nothing')",
 	"autoCheckUpdates": "boolean(default=True)",
 	"showAllChats": "boolean(default=True)",
 	"cacheTtlSeconds": f"integer(min={CACHE_TTL_MIN}, max={CACHE_TTL_MAX}, default={CACHE_TTL_DEFAULT})",
+	"announceChatClosed": "boolean(default=False)",
+	"callShortcuts": "boolean(default=False)",
+	"callAcceptWords": f"string(default='{CALL_ACCEPT_DEFAULT}')",
+	"callDeclineWords": f"string(default='{CALL_DECLINE_DEFAULT}')",
+	"announceUnreadCount": "boolean(default=False)",
+	"readAlbumCaptions": "boolean(default=False)",
+	"chatFilterEnabled": "boolean(default=False)",
+	"chatFilterMode": "option('all', 'private', 'groups', 'channels', 'unread', default='all')",
 }
 DEFAULT_SETTINGS = {
 	"onOpenAction": "do_nothing",
 	"autoCheckUpdates": True,
 	"showAllChats": True,
 	"cacheTtlSeconds": CACHE_TTL_DEFAULT,
+	"announceChatClosed": False,
+	"callShortcuts": False,
+	"callAcceptWords": CALL_ACCEPT_DEFAULT,
+	"callDeclineWords": CALL_DECLINE_DEFAULT,
+	"announceUnreadCount": False,
+	"readAlbumCaptions": False,
+	"chatFilterEnabled": False,
+	"chatFilterMode": "all",
 }
 
 GITHUB_REPO = "patelnitind-ctrl/whatsAppFocusWalker"
@@ -170,6 +224,14 @@ def clamp_cache_ttl(value):
 	if num > CACHE_TTL_MAX:
 		return CACHE_TTL_MAX
 	return num
+
+
+def _parse_word_list(raw, fallback=""):
+	"""Split a comma-separated string into lowercase stripped words."""
+	text = str(raw if raw is not None else "").strip()
+	if not text:
+		text = str(fallback or "")
+	return tuple(p.strip().lower() for p in text.split(",") if p.strip())
 
 
 def register_config_spec():
@@ -207,9 +269,14 @@ def get_setting(key):
 		return default
 	if key == "onOpenAction":
 		return val if val in OPEN_ACTION_VALUES else "do_nothing"
+	if key == "chatFilterMode":
+		return val if val in CHAT_FILTER_VALUES else "all"
 	if key == "cacheTtlSeconds":
 		return clamp_cache_ttl(val)
-	if key in ("autoCheckUpdates", "showAllChats"):
+	if key in ("callAcceptWords", "callDeclineWords"):
+		text = str(val if val is not None else "").strip()
+		return text if text else default
+	if key in _BOOL_SETTINGS:
 		if isinstance(val, bool):
 			return val
 		if isinstance(val, str):
@@ -229,9 +296,14 @@ def set_setting(key, value):
 	"""Write a setting into config.conf when available."""
 	if key == "onOpenAction" and value not in OPEN_ACTION_VALUES:
 		value = "do_nothing"
+	if key == "chatFilterMode" and value not in CHAT_FILTER_VALUES:
+		value = "all"
 	if key == "cacheTtlSeconds":
 		value = clamp_cache_ttl(value)
-	if key in ("autoCheckUpdates", "showAllChats"):
+	if key in ("callAcceptWords", "callDeclineWords"):
+		text = str(value if value is not None else "").strip()
+		value = text if text else DEFAULT_SETTINGS[key]
+	if key in _BOOL_SETTINGS:
 		value = bool(value)
 	if config is None:
 		return False
@@ -393,7 +465,7 @@ _USAGE_HINT_PATTERNS = (
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
 # Translators: Full Quick Help guide shown in a Browse Mode reading window when pressing Ctrl+F1 or Alt+Shift+H.
-HELP_TEXT = _("""WhatsApp Focus Walker 0.9.11 - Quick Help Guide
+HELP_TEXT = _("""WhatsApp Focus Walker 0.9.12 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -419,11 +491,19 @@ HELP_TEXT = _("""WhatsApp Focus Walker 0.9.11 - Quick Help Guide
 
 === Settings & Updates ===
 - Open NVDA Menu -> Preferences -> Settings -> WhatsApp Focus Walker:
-  - When WhatsApp opens (also after opening a chat): Do nothing (default), Focus the message edit box, or Open the full chat.
+  - When WhatsApp opens (also after opening a chat): Do nothing (default), Focus the message edit box, Open the full chat, or Open the chat at the first unread message.
   - Automatically check for updates: On by default (checks GitHub on NVDA startup and when WhatsApp opens with a 2-minute safety gap, retries transient network errors up to 3 attempts, and notifies each version once).
   - Check for updates now button: matches Alt+Shift+U, NVDA+Ctrl+Shift+U, and the NVDA Tools menu entry.
   - Show all chats in the chat list: On by default (never filters, hides, or reorders chats).
   - Cache lifetime (seconds): Default 5 (range 1 to 120), applied immediately on save with no restart. The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired, keys serve the previous entry immediately while refreshing in the background.
+  - Announce when a chat is closed: Off by default. Says "Chat is now closed" when Escape closes a private chat, group, channel, or community (never on popups/menus).
+  - Call shortcuts: Off by default. Enables Ctrl+Alt+A (accept) and Ctrl+Alt+D (decline) using customizable button names (default: Accept, Answer / Decline, Reject).
+  - Announce total unread chats: Off by default. Announces changes in the chat list header's unread count (at most once every 2 seconds).
+  - Read album captions: Off by default. Prefixes photo album captions with "Caption:".
+  - Chat filter (arrow navigation only): Off by default. When enabled, Down/Up skip non-matching chats (All chats, Private chats only, Groups only, Channels only, Unread only) without changing or hiding anything in WhatsApp's own list. Works alongside Alt+Shift+P.
+- NVDA Menu -> Tools -> WhatsApp Focus Walker submenu:
+  - Launch WhatsApp (Stable) / Launch WhatsApp Beta
+  - Force close WhatsApp (Stable) / Force close WhatsApp (Beta) (asks for confirmation first)
 
 === Login, Reading, Unread & All-in-One Features (optional) ===
 - F3 / Alt+Enter: Expand all Read more sections and open the full message in a Browse Mode reading window.
@@ -526,10 +606,204 @@ _SHORTCUT_GESTURES = {
 	"kb:alt+shift+l": "repeatLastSpoken",
 	"kb:alt+shift+u": "checkForUpdates",
 	"kb:nvda+control+shift+u": "checkForUpdates",
+	"kb:control+alt+a": "acceptCall",
+	"kb:control+alt+d": "declineCall",
 	"kb:control+shift+h": "toggleHints",
 	"kb:control+f1": "showHelp",
 	"kb:alt+shift+h": "showHelp",
 }
+
+_ACTIVE_CALL_BUTTON_WORDS = (
+	"end call",
+	"leave call",
+	"hang up",
+	"mute microphone",
+	"unmute microphone",
+	"कॉल समाप्त",
+	"कॉल काट",
+)
+_CHAT_GROUP_WORDS = ("group", "community", "समूह", "समुदाय", "ગ્રુપ", "સમુદાય", "grupo", "groupe", "gruppe")
+_CHAT_CHANNEL_WORDS = ("channel", "followers", "चैनल", "ચેનલ", "canal", "chaîne", "kanal")
+_ALBUM_CUE_WORDS = ("album", "media group", "एल्बम", "આલ્બમ")
+_ALBUM_COUNT_RE = re.compile(r"\b\d+\s+(?:photos?|videos?|images?|media)\b", re.IGNORECASE)
+_TIMESTAMP_ONLY_RE = re.compile(
+	r"^(?:\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?|yesterday|today|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)$",
+	re.IGNORECASE,
+)
+_UNREAD_HEADER_RE = re.compile(r"\b(\d+)\s+unread\b|\bunread\s*[:\-]?\s*(\d+)\b", re.IGNORECASE)
+_PARENS_COUNT_RE = re.compile(r"\((\d+)\)")
+
+
+def _parse_unread_chat_count(text):
+	"""Extract an integer unread chat count from a chat-list header label, or None."""
+	t = (text or "").strip()
+	if not t:
+		return None
+	m = _UNREAD_HEADER_RE.search(t)
+	if m:
+		val = m.group(1) or m.group(2)
+		try:
+			return int(val)
+		except Exception:
+			return None
+	low = t.lower()
+	if any(w in low for w in ("chats", "चैट", "ચેટ", "unread", "अपठित", "અપઠિત")):
+		m2 = _PARENS_COUNT_RE.search(t)
+		if m2:
+			try:
+				return int(m2.group(1))
+			except Exception:
+				return None
+	return None
+
+
+def matches_chat_filter(row, mode):
+	"""Return True if a chat row matches the optional arrow-navigation filter mode."""
+	if row is None or not mode or mode == "all":
+		return True
+	combined = (_name(row) + " " + _desc(row)).lower().strip()
+	if not combined:
+		return False
+	if mode == "unread":
+		return any(w in combined for w in UNREAD_WORDS)
+	is_channel = any(w in combined for w in _CHAT_CHANNEL_WORDS)
+	is_group = (not is_channel) and (
+		any(w in combined for w in _CHAT_GROUP_WORDS)
+		or ", ~" in combined
+		or ": ~" in combined
+	)
+	if mode == "channels":
+		return is_channel
+	if mode == "groups":
+		return is_group
+	if mode == "private":
+		return not is_channel and not is_group
+	return True
+
+
+def _whatsapp_variant_info(variant):
+	if str(variant).lower() == "beta":
+		return (WHATSAPP_BETA_PREFIX, WHATSAPP_BETA_AUMID, "Beta")
+	return (WHATSAPP_STABLE_PREFIX, WHATSAPP_STABLE_AUMID, "Stable")
+
+
+def is_whatsapp_package_installed(variant):
+	"""Check whether the requested Microsoft Store WhatsApp package appears installed."""
+	prefix, _aumid, _label = _whatsapp_variant_info(variant)
+	local_app = os.environ.get("LOCALAPPDATA", "")
+	if not local_app:
+		return True
+	pkg_dir = os.path.join(local_app, "Packages")
+	if not os.path.isdir(pkg_dir):
+		return True
+	try:
+		low_prefix = prefix.lower()
+		for entry in os.listdir(pkg_dir):
+			if entry.lower().startswith(low_prefix):
+				return True
+		return False
+	except Exception:
+		return True
+
+
+def launch_whatsapp_variant(variant):
+	"""Launch WhatsApp Stable or Beta via os.startfile without modifying registry/system."""
+	_prefix, aumid, label = _whatsapp_variant_info(variant)
+	if not is_whatsapp_package_installed(variant):
+		return (False, "not_installed", label)
+	if not hasattr(os, "startfile"):
+		return (False, "unsupported", label)
+	try:
+		os.startfile(f"shell:AppsFolder\\{aumid}")
+		return (True, "launched", label)
+	except FileNotFoundError:
+		return (False, "not_installed", label)
+	except OSError:
+		return (False, "not_installed", label)
+	except Exception:
+		return (False, "error", label)
+
+
+def _find_whatsapp_pids_for_prefix(prefix):
+	"""Find running WhatsApp process IDs matching the given Store package prefix via ctypes."""
+	if os.name != "nt":
+		return []
+	TH32CS_SNAPPROCESS = 0x00000002
+	PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+	PROCESS_TERMINATE = 0x0001
+	INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+	MAX_PATH = 260
+
+	class PROCESSENTRY32W(ctypes.Structure):
+		_fields_ = [
+			("dwSize", wt.DWORD),
+			("cntUsage", wt.DWORD),
+			("th32ProcessID", wt.DWORD),
+			("th32DefaultHeapID", ctypes.c_size_t),
+			("th32ModuleID", wt.DWORD),
+			("cntThreads", wt.DWORD),
+			("th32ParentProcessID", wt.DWORD),
+			("pcPriClassBase", ctypes.c_long),
+			("dwFlags", wt.DWORD),
+			("szExeFile", wt.WCHAR * MAX_PATH),
+		]
+
+	kernel32 = ctypes.windll.kernel32
+	snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+	if not snap or snap == INVALID_HANDLE_VALUE:
+		return []
+	pids = []
+	low_prefix = prefix.lower()
+	try:
+		entry = PROCESSENTRY32W()
+		entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+		ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+		while ok:
+			exe = (entry.szExeFile or "").lower()
+			if exe in ("whatsapp.exe", "whatsapp.root.exe"):
+				pid = int(entry.th32ProcessID)
+				proc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, False, pid)
+				if proc:
+					try:
+						buf = ctypes.create_unicode_buffer(1024)
+						size = wt.DWORD(len(buf))
+						if kernel32.QueryFullProcessImageNameW(proc, 0, buf, ctypes.byref(size)):
+							img = (buf.value or "").lower()
+							if low_prefix in img:
+								pids.append(pid)
+					finally:
+						kernel32.CloseHandle(proc)
+			ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+	finally:
+		kernel32.CloseHandle(snap)
+	return pids
+
+
+def force_close_whatsapp_variant(variant):
+	"""Force close running processes for WhatsApp Stable or Beta via ctypes."""
+	prefix, _aumid, label = _whatsapp_variant_info(variant)
+	if os.name != "nt":
+		return (0, "unsupported", label)
+	PROCESS_TERMINATE = 0x0001
+	try:
+		pids = _find_whatsapp_pids_for_prefix(prefix)
+		if not pids:
+			status = "not_installed" if not is_whatsapp_package_installed(variant) else "not_running"
+			return (0, status, label)
+		closed = 0
+		kernel32 = ctypes.windll.kernel32
+		for pid in pids:
+			proc = kernel32.OpenProcess(PROCESS_TERMINATE, False, int(pid))
+			if not proc:
+				continue
+			try:
+				if kernel32.TerminateProcess(proc, 1):
+					closed += 1
+			finally:
+				kernel32.CloseHandle(proc)
+		return (closed, "closed" if closed > 0 else "error", label)
+	except Exception:
+		return (0, "error", label)
 
 
 # ---------------------------------------------------------------- helpers
@@ -2255,7 +2529,53 @@ def next_message_after(container, forward=True):
 	return None
 
 
-def message_text(message, limit=4000, clean_hints=False, clean_phones=False):
+def _is_album_message(message, parts):
+	"""Return True when a message container represents a photo/video album."""
+	joined = " ".join(parts).lower()
+	if any(w in joined for w in _ALBUM_CUE_WORDS) or _ALBUM_COUNT_RE.search(joined):
+		return True
+	media_count = 0
+	for node, _depth in iter_descendants(message, max_depth=3, cap=60):
+		if role_is(node, "GRAPHIC"):
+			media_count += 1
+		else:
+			nm = (_name(node) + " " + _desc(node)).lower()
+			if any(w in nm for w in ("photo", "image", "picture")):
+				media_count += 1
+		if media_count >= 2:
+			return True
+	return False
+
+
+def _find_album_caption(message, header_text="", clean_hints=False, clean_phones=False):
+	"""Locate a caption text node inside an album message container, or return empty string."""
+	hdr_low = (header_text or "").strip().lower()
+	for node, _depth in iter_descendants(message, max_depth=4, cap=80):
+		if role_is(node, *CONTROL_ROLES) or role_is(node, "GRAPHIC"):
+			continue
+		t = (_name(node) or "").strip()
+		if clean_hints and t:
+			t = strip_usage_hints(t)
+		if clean_phones and t:
+			t = strip_phone_numbers(t)
+		if not t:
+			continue
+		if _TIMESTAMP_ONLY_RE.match(t):
+			continue
+		low = t.lower()
+		if hdr_low and low == hdr_low:
+			continue
+		if low in ("photo", "image", "video", "album", "photos", "videos"):
+			continue
+		if _ALBUM_COUNT_RE.fullmatch(low):
+			continue
+		if low.startswith("caption:"):
+			return t[len("caption:"):].strip()
+		return t
+	return ""
+
+
+def message_text(message, limit=4000, clean_hints=False, clean_phones=False, read_album_captions=False):
 	parts = []
 	seen = set()
 	first = _name(message)
@@ -2278,6 +2598,20 @@ def message_text(message, limit=4000, clean_hints=False, clean_phones=False):
 			continue
 		seen.add(t)
 		parts.append(t)
+	if read_album_captions and _is_album_message(message, parts):
+		cap = _find_album_caption(
+			message,
+			header_text=first,
+			clean_hints=clean_hints,
+			clean_phones=clean_phones,
+		)
+		if cap:
+			# Translators: Prefix spoken before a photo album caption when "Read album captions" is enabled.
+			labeled = _("Caption: {text}").format(text=cap)
+			if labeled not in seen:
+				# Replace plain duplicate line if present so the caption is read once with "Caption:" prefix.
+				parts = [p for p in parts if p != cap]
+				parts.append(labeled)
 	return "\n".join(parts)[:limit]
 
 
@@ -2967,6 +3301,43 @@ def _build_settings_panel_class():
 					initial=cur_ttl,
 				)
 				self._cacheTtlHelp = helper.addItem(wx.StaticText(self, label=ttl_help))
+				self._announceChatClosedCheck = helper.addItem(
+					# Translators: Checkbox label to announce "Chat is now closed" when Escape closes a chat.
+					wx.CheckBox(self, label=_("Announce when a &chat is closed"))
+				)
+				self._callShortcutsCheck = helper.addItem(
+					# Translators: Checkbox label to enable Ctrl+Alt+A accept and Ctrl+Alt+D decline call shortcuts.
+					wx.CheckBox(self, label=_("Call &shortcuts (Ctrl+Alt+A accept, Ctrl+Alt+D decline)"))
+				)
+				self._callAcceptCtrl = helper.addLabeledControl(
+					# Translators: Label for comma-separated button names used to accept an incoming call.
+					_("Call accept button names (comma-separated):"),
+					wx.TextCtrl,
+				)
+				self._callDeclineCtrl = helper.addLabeledControl(
+					# Translators: Label for comma-separated button names used to decline an incoming call.
+					_("Call decline button names (comma-separated):"),
+					wx.TextCtrl,
+				)
+				self._announceUnreadCheck = helper.addItem(
+					# Translators: Checkbox label to announce changes in the total unread chats count.
+					wx.CheckBox(self, label=_("Announce total &unread chats"))
+				)
+				self._readAlbumCaptionsCheck = helper.addItem(
+					# Translators: Checkbox label to read photo album captions prefixed with "Caption:".
+					wx.CheckBox(self, label=_("Read album c&aptions"))
+				)
+				self._chatFilterCheck = helper.addItem(
+					# Translators: Checkbox label to enable optional arrow-navigation-only chat filtering.
+					wx.CheckBox(self, label=_("Chat &filter (arrow navigation only)"))
+				)
+				filter_choices = [label for _val, label in CHAT_FILTER_CHOICES]
+				self._chatFilterModeChoice = helper.addLabeledControl(
+					# Translators: Label for the choice control selecting which chats Down/Up visit when Chat filter is on.
+					_("Chat filter &mode:"),
+					wx.Choice,
+					choices=filter_choices,
+				)
 			else:
 				lbl = wx.StaticText(
 					self,
@@ -2994,6 +3365,36 @@ def _build_settings_panel_class():
 					initial=cur_ttl,
 				)
 				self._cacheTtlHelp = wx.StaticText(self, label=ttl_help)
+				self._announceChatClosedCheck = wx.CheckBox(
+					# Translators: Checkbox label to announce "Chat is now closed" when Escape closes a chat.
+					self, label=_("Announce when a &chat is closed")
+				)
+				self._callShortcutsCheck = wx.CheckBox(
+					# Translators: Checkbox label to enable Ctrl+Alt+A accept and Ctrl+Alt+D decline call shortcuts.
+					self, label=_("Call &shortcuts (Ctrl+Alt+A accept, Ctrl+Alt+D decline)")
+				)
+				# Translators: Label for comma-separated button names used to accept an incoming call.
+				accept_lbl = wx.StaticText(self, label=_("Call accept button names (comma-separated):"))
+				self._callAcceptCtrl = wx.TextCtrl(self)
+				# Translators: Label for comma-separated button names used to decline an incoming call.
+				decline_lbl = wx.StaticText(self, label=_("Call decline button names (comma-separated):"))
+				self._callDeclineCtrl = wx.TextCtrl(self)
+				self._announceUnreadCheck = wx.CheckBox(
+					# Translators: Checkbox label to announce changes in the total unread chats count.
+					self, label=_("Announce total &unread chats")
+				)
+				self._readAlbumCaptionsCheck = wx.CheckBox(
+					# Translators: Checkbox label to read photo album captions prefixed with "Caption:".
+					self, label=_("Read album c&aptions")
+				)
+				self._chatFilterCheck = wx.CheckBox(
+					# Translators: Checkbox label to enable optional arrow-navigation-only chat filtering.
+					self, label=_("Chat &filter (arrow navigation only)")
+				)
+				# Translators: Label for the choice control selecting which chats Down/Up visit when Chat filter is on.
+				filter_lbl = wx.StaticText(self, label=_("Chat filter &mode:"))
+				filter_choices = [label for _val, label in CHAT_FILTER_CHOICES]
+				self._chatFilterModeChoice = wx.Choice(self, choices=filter_choices)
 				settingsSizer.Add(lbl, 0, wx.ALL, 4)
 				settingsSizer.Add(self._openActionChoice, 0, wx.EXPAND | wx.ALL, 4)
 				settingsSizer.Add(self._autoUpdateCheck, 0, wx.ALL, 4)
@@ -3002,6 +3403,17 @@ def _build_settings_panel_class():
 				settingsSizer.Add(ttl_lbl, 0, wx.ALL, 4)
 				settingsSizer.Add(self._cacheTtlSpin, 0, wx.ALL, 4)
 				settingsSizer.Add(self._cacheTtlHelp, 0, wx.ALL, 4)
+				settingsSizer.Add(self._announceChatClosedCheck, 0, wx.ALL, 4)
+				settingsSizer.Add(self._callShortcutsCheck, 0, wx.ALL, 4)
+				settingsSizer.Add(accept_lbl, 0, wx.ALL, 4)
+				settingsSizer.Add(self._callAcceptCtrl, 0, wx.EXPAND | wx.ALL, 4)
+				settingsSizer.Add(decline_lbl, 0, wx.ALL, 4)
+				settingsSizer.Add(self._callDeclineCtrl, 0, wx.EXPAND | wx.ALL, 4)
+				settingsSizer.Add(self._announceUnreadCheck, 0, wx.ALL, 4)
+				settingsSizer.Add(self._readAlbumCaptionsCheck, 0, wx.ALL, 4)
+				settingsSizer.Add(self._chatFilterCheck, 0, wx.ALL, 4)
+				settingsSizer.Add(filter_lbl, 0, wx.ALL, 4)
+				settingsSizer.Add(self._chatFilterModeChoice, 0, wx.EXPAND | wx.ALL, 4)
 
 			cur_action = get_setting("onOpenAction")
 			idx = 0
@@ -3013,6 +3425,20 @@ def _build_settings_panel_class():
 			self._autoUpdateCheck.SetValue(bool(get_setting("autoCheckUpdates")))
 			self._showAllChatsCheck.SetValue(bool(get_setting("showAllChats")))
 			self._cacheTtlSpin.SetValue(cur_ttl)
+			self._announceChatClosedCheck.SetValue(bool(get_setting("announceChatClosed")))
+			self._callShortcutsCheck.SetValue(bool(get_setting("callShortcuts")))
+			self._callAcceptCtrl.SetValue(str(get_setting("callAcceptWords")))
+			self._callDeclineCtrl.SetValue(str(get_setting("callDeclineWords")))
+			self._announceUnreadCheck.SetValue(bool(get_setting("announceUnreadCount")))
+			self._readAlbumCaptionsCheck.SetValue(bool(get_setting("readAlbumCaptions")))
+			self._chatFilterCheck.SetValue(bool(get_setting("chatFilterEnabled")))
+			cur_filter = get_setting("chatFilterMode")
+			fidx = 0
+			for i, (val, _label) in enumerate(CHAT_FILTER_CHOICES):
+				if val == cur_filter:
+					fidx = i
+					break
+			self._chatFilterModeChoice.SetSelection(fidx)
 			self._checkNowBtn.Bind(wx.EVT_BUTTON, self._onCheckForUpdates)
 
 		def _onCheckForUpdates(self, evt=None):
@@ -3041,9 +3467,27 @@ def _build_settings_panel_class():
 			ttl = clamp_cache_ttl(raw_ttl)
 			self._cacheTtlSpin.SetValue(ttl)
 			set_setting("cacheTtlSeconds", ttl)
+			set_setting("announceChatClosed", bool(self._announceChatClosedCheck.GetValue()))
+			set_setting("callShortcuts", bool(self._callShortcutsCheck.GetValue()))
+			set_setting("callAcceptWords", str(self._callAcceptCtrl.GetValue() or "").strip() or CALL_ACCEPT_DEFAULT)
+			set_setting("callDeclineWords", str(self._callDeclineCtrl.GetValue() or "").strip() or CALL_DECLINE_DEFAULT)
+			unread_on = bool(self._announceUnreadCheck.GetValue())
+			set_setting("announceUnreadCount", unread_on)
+			set_setting("readAlbumCaptions", bool(self._readAlbumCaptionsCheck.GetValue()))
+			prev_filter_on = bool(get_setting("chatFilterEnabled"))
+			prev_filter_mode = get_setting("chatFilterMode")
+			new_filter_on = bool(self._chatFilterCheck.GetValue())
+			fsel = self._chatFilterModeChoice.GetSelection()
+			new_filter_mode = CHAT_FILTER_CHOICES[fsel][0] if 0 <= fsel < len(CHAT_FILTER_CHOICES) else "all"
+			set_setting("chatFilterEnabled", new_filter_on)
+			set_setting("chatFilterMode", new_filter_mode)
 			plugin = _active_plugin
 			if plugin is not None:
 				plugin.apply_cache_ttl(ttl)
+				if not unread_on:
+					plugin._last_unread_count = None
+				if (new_filter_on != prev_filter_on) or (new_filter_mode != prev_filter_mode):
+					plugin.apply_chat_filter(new_filter_on, new_filter_mode)
 
 	return WhatsAppFocusWalkerSettingsPanel
 
@@ -3113,7 +3557,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._update_retry_token = 0
 		self._update_notify_timer = None
 		self._update_menu_item = None
+		self._tools_submenu_item = None
+		self._tools_submenu = None
 		self._update_dialog_open = False
+		self._last_unread_count = None
+		self._last_unread_announce_ts = 0.0
 		self._install_tools_menu()
 		self._install_settings_panel()
 		if wx is not None:
@@ -3158,19 +3606,125 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._update_menu_item = item
 		except Exception:
 			self._update_menu_item = None
+		try:
+			tools_menu = gui.mainFrame.sysTrayIcon.toolsMenu
+			submenu = wx.Menu()
+			# Translators: Menu item to launch Microsoft Store WhatsApp Stable.
+			m_launch_stable = submenu.Append(wx.ID_ANY, _("Launch WhatsApp (&Stable)"))
+			# Translators: Menu item to launch Microsoft Store WhatsApp Beta.
+			m_launch_beta = submenu.Append(wx.ID_ANY, _("Launch WhatsApp &Beta"))
+			submenu.AppendSeparator()
+			# Translators: Menu item to force close WhatsApp Stable after confirmation.
+			m_close_stable = submenu.Append(wx.ID_ANY, _("Force close WhatsApp (Stable)"))
+			# Translators: Menu item to force close WhatsApp Beta after confirmation.
+			m_close_beta = submenu.Append(wx.ID_ANY, _("Force close WhatsApp (Beta)"))
+			tray = gui.mainFrame.sysTrayIcon
+			tray.Bind(wx.EVT_MENU, lambda evt: self._on_menu_launch_whatsapp("stable"), m_launch_stable)
+			tray.Bind(wx.EVT_MENU, lambda evt: self._on_menu_launch_whatsapp("beta"), m_launch_beta)
+			tray.Bind(wx.EVT_MENU, lambda evt: self._on_menu_force_close_whatsapp("stable"), m_close_stable)
+			tray.Bind(wx.EVT_MENU, lambda evt: self._on_menu_force_close_whatsapp("beta"), m_close_beta)
+			# Translators: Submenu title under NVDA Tools menu for WhatsApp Focus Walker actions.
+			self._tools_submenu_item = tools_menu.AppendSubMenu(submenu, _("WhatsApp Focus &Walker"))
+			self._tools_submenu = submenu
+		except Exception:
+			self._tools_submenu_item = None
+			self._tools_submenu = None
 
 	def _remove_tools_menu(self):
-		if self._update_menu_item is None or gui is None:
+		if gui is None:
 			return
 		try:
 			tools_menu = gui.mainFrame.sysTrayIcon.toolsMenu
-			tools_menu.Remove(self._update_menu_item)
+			if self._update_menu_item is not None:
+				tools_menu.Remove(self._update_menu_item)
+		except Exception:
+			pass
+		try:
+			tools_menu = gui.mainFrame.sysTrayIcon.toolsMenu
+			if self._tools_submenu_item is not None:
+				tools_menu.Remove(self._tools_submenu_item)
 		except Exception:
 			pass
 		self._update_menu_item = None
+		self._tools_submenu_item = None
+		self._tools_submenu = None
 
 	def _on_menu_check_updates(self, evt=None):
 		self.start_update_check(manual=True)
+
+	def _on_menu_launch_whatsapp(self, variant):
+		ok, status, label = launch_whatsapp_variant(variant)
+		if ok:
+			# Translators: Spoken after launching WhatsApp Stable or Beta from the Tools submenu.
+			speak_now(_("Launching WhatsApp ({variant}).").format(variant=label))
+		elif status == "not_installed":
+			# Translators: Spoken when the requested WhatsApp edition is not installed.
+			speak_now(_("WhatsApp ({variant}) is not installed.").format(variant=label))
+		else:
+			# Translators: Spoken when launching WhatsApp fails.
+			speak_now(_("Could not launch WhatsApp ({variant}).").format(variant=label))
+
+	def _confirm_force_close(self, label):
+		if wx is None or gui is None:
+			return False
+		dlg = None
+		popup_started = False
+		parent = None
+		try:
+			parent = getattr(gui, "mainFrame", None)
+			# Translators: Confirmation message before force closing WhatsApp Stable or Beta.
+			msg = _("Force close WhatsApp ({variant})? Unsaved drafts may be lost.").format(variant=label)
+			# Translators: Title of confirmation dialog before force closing WhatsApp.
+			title = _("Confirm Force Close")
+			dlg = wx.MessageDialog(parent, msg, title, wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING)
+			try:
+				if parent is not None and hasattr(parent, "prePopup"):
+					parent.prePopup()
+					popup_started = True
+			except Exception:
+				popup_started = False
+			return dlg.ShowModal() == wx.ID_YES
+		except Exception:
+			return False
+		finally:
+			if popup_started and parent is not None:
+				try:
+					parent.postPopup()
+				except Exception:
+					pass
+			if dlg is not None:
+				try:
+					dlg.Destroy()
+				except Exception:
+					pass
+
+	def _on_menu_force_close_whatsapp(self, variant):
+		_prefix, _aumid, label = _whatsapp_variant_info(variant)
+		if not self._confirm_force_close(label):
+			return
+		closed, status, label = force_close_whatsapp_variant(variant)
+		if closed > 0:
+			# Translators: Spoken after force closing WhatsApp Stable or Beta.
+			speak_now(_("Closed WhatsApp ({variant}).").format(variant=label))
+		elif status == "not_installed":
+			# Translators: Spoken when the requested WhatsApp edition is not installed.
+			speak_now(_("WhatsApp ({variant}) is not installed.").format(variant=label))
+		elif status == "not_running":
+			# Translators: Spoken when trying to force close a WhatsApp edition that is not running.
+			speak_now(_("WhatsApp ({variant}) is not running.").format(variant=label))
+		else:
+			# Translators: Spoken when force closing WhatsApp fails.
+			speak_now(_("Could not close WhatsApp ({variant}).").format(variant=label))
+
+	def apply_chat_filter(self, enabled, mode):
+		"""Announce immediate chat filter state changes (arrow navigation only)."""
+		if enabled and mode and mode != "all":
+			mode_label = CHAT_FILTER_LABELS.get(mode, mode)
+			# Translators: Spoken when the optional arrow-navigation chat filter is turned on or changed.
+			speak_now(_("{mode} filter on.").format(mode=mode_label))
+		else:
+			# Translators: Spoken when the optional arrow-navigation chat filter is turned off.
+			speak_now(_("Filter off, all chats."))
 
 	def terminate(self):
 		global _active_plugin
@@ -3680,6 +4234,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			prefix = _("Message")
 		return self._start_from(target, at_end=False, prefix=prefix, msg_list_node=msg_list_node)
 
+	def _focus_first_unread_or_edit(self, fg):
+		"""Focus the first unread message when opening a chat, or silently focus the message box."""
+		(_msg_node, kids), _chat = self._lists(fg, force=True)
+		target, is_unread = find_first_unread_message(kids)
+		if is_unread and target is not None:
+			# Translators: Announcement prefix when opening a chat directly at the first unread message.
+			return self._start_from(target, at_end=False, prefix=_("First unread message"), msg_list_node=_msg_node)
+		return self._focus_message_field(fg, silent=True)
+
 	def _apply_open_action(self, fg, token=None, user_initiated=False):
 		"""Apply the user's 'When WhatsApp opens' setting (Do nothing by default)."""
 		if self._terminated:
@@ -3696,6 +4259,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._focus_message_field(cur_fg)
 		if action == "open_chat":
 			return self._open_full_chat_window(cur_fg, user_initiated=user_initiated, token=token, retries_left=10)
+		if action == "first_unread":
+			return self._focus_first_unread_or_edit(cur_fg)
 		return False
 
 	def _open_full_chat_window(self, fg, user_initiated=False, token=None, retries_left=10):
@@ -3709,9 +4274,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return False
 			fg = cur_fg
 		(_msg, kids), _chat = self._lists(fg, force=True)
+		read_caps = bool(get_setting("readAlbumCaptions"))
 		lines = []
 		for m in list(kids)[:400]:
-			t = message_text(m, limit=2000, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
+			t = message_text(
+				m,
+				limit=2000,
+				clean_hints=self._silence_hints,
+				clean_phones=self._filter_phones,
+				read_album_captions=read_caps,
+			)
 			if t:
 				lines.append(t)
 		if not lines:
@@ -3765,7 +4337,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if attempts_left > 1:
 			core.callLater(350, self._poll_opened_chat, cur_fg, token, prev_title, prev_last_key, prev_count, attempts_left - 1)
 			return
-		if kids or action == "focus_edit":
+		if kids or action in ("focus_edit", "first_unread"):
 			self._apply_open_action(cur_fg, token=token, user_initiated=False)
 
 	def _schedule_post_open_action(self, fg):
@@ -4000,25 +4572,33 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# Translators: Announcement prefix when entering a chat at the latest message.
 		return self._start_from(kids[-1], at_end=False, prefix=_("Message"), msg_list_node=msg_node)
 
-	def _focus_message_field(self, fg):
+	def _focus_message_field(self, fg, silent=False):
 		field = find_editable(fg)
 		if field is None:
-			# Translators: Spoken when the message input edit box cannot be found.
-			speak_now(_("Message input box not found."))
+			if not silent:
+				# Translators: Spoken when the message input edit box cannot be found.
+				speak_now(_("Message input box not found."))
 			return False
 		try:
 			field.setFocus()
 			self._reset()
-			# Translators: Spoken when focus moves to the chat message input box.
-			speak_now(_("Message box"))
+			if not silent:
+				# Translators: Spoken when focus moves to the chat message input box.
+				speak_now(_("Message box"))
 			return True
 		except Exception:
-			# Translators: Spoken when focusing the message input box raises an error.
-			speak_now(_("Could not focus the message input box."))
+			if not silent:
+				# Translators: Spoken when focusing the message input box raises an error.
+				speak_now(_("Could not focus the message input box."))
 			return False
 
 	def _open_message_window(self, fg, container):
-		text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
+		text = message_text(
+			container,
+			clean_hints=self._silence_hints,
+			clean_phones=self._filter_phones,
+			read_album_captions=bool(get_setting("readAlbumCaptions")),
+		)
 		if not text:
 			# Translators: Spoken when no text could be extracted from a message.
 			speak_now(_("Message text not found. Press F11 to create a diagnostic dump."))
@@ -4092,7 +4672,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					self._say(_("Could not expand. Reading what is shown."))
 				return
 
-			cur_text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
+			cur_text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones, read_album_captions=bool(get_setting("readAlbumCaptions")))
 			more = find_button_by_words(container, READ_MORE_WORDS, max_depth=3, cap=80)
 			if more is not None and rounds_left > 0:
 				try:
@@ -4172,7 +4752,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				# Translators: Spoken when trying to read or expand a message with none found.
 				self._say(_("No message found."))
 				return
-			initial_text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
+			initial_text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones, read_album_captions=bool(get_setting("readAlbumCaptions")))
 			target_key = element_key(container)
 			more = find_button_by_words(container, READ_MORE_WORDS, max_depth=3, cap=80)
 			if more is not None:
@@ -4563,6 +5143,72 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		finally:
 			nextHandler()
 
+	def _is_chat_list_header_obj(self, obj):
+		if obj is None:
+			return False
+		if role_is(obj, "HEADER", "HEADING", "BANNER", "LIST", "TABLE", "TAB", "TOGGLEBUTTON", "GROUPING"):
+			nm = (_name(obj) or "").lower()
+			if any(w in nm for w in ("unread", "chats", "चैट", "अपठित", "ચેટ", "અપઠિત")):
+				return True
+		return False
+
+	def event_nameChange(self, obj, nextHandler):
+		try:
+			if not self._terminated and get_setting("announceUnreadCount") and is_whatsapp_object(obj):
+				if self._is_chat_list_header_obj(obj):
+					count = _parse_unread_chat_count(_name(obj))
+					if count is not None and count != self._last_unread_count:
+						now = time.time()
+						if (now - float(self._last_unread_announce_ts or 0.0)) >= UNREAD_ANNOUNCE_GAP_SEC:
+							self._last_unread_count = count
+							self._last_unread_announce_ts = now
+							if count == 1:
+								# Translators: Spoken when total unread chats count changes to 1.
+								speak_now(_("1 unread chat"))
+							else:
+								# Translators: Spoken when total unread chats count changes (e.g. "3 unread chats").
+								speak_now(_("{count} unread chats").format(count=count))
+		except Exception:
+			pass
+		finally:
+			nextHandler()
+
+	def _step_chat_list_filtered(self, fg, forward=True):
+		"""When optional chat filter is enabled, skip non-matching rows on Down/Up without altering WhatsApp."""
+		if not get_setting("chatFilterEnabled"):
+			return False
+		mode = get_setting("chatFilterMode")
+		if not mode or mode == "all":
+			return False
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			return False
+		row = self._chat_row_from_focus(fg, focus)
+		if row is None:
+			return False
+		_msg_info, (chat_node, chat_kids) = self._lists(fg)
+		if chat_node is None or not chat_kids:
+			return False
+		cur_idx = -1
+		for i, item in enumerate(chat_kids):
+			if same_element(item, row) or same_element(item, focus):
+				cur_idx = i
+				break
+		if cur_idx < 0:
+			return False
+		step = 1 if forward else -1
+		idx = cur_idx + step
+		while 0 <= idx < len(chat_kids):
+			cand = chat_kids[idx]
+			if matches_chat_filter(cand, mode):
+				self._focus_chat_row_verified(cand)
+				return True
+			idx += step
+		# Translators: Spoken when the optional chat filter finds no more matching chats in the pressed direction.
+		speak_now(_("No more matching chats."))
+		return True
+
 	# ------------------------------------------------------------ arrow / browser-like scripts
 
 	@script(
@@ -4575,7 +5221,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			with self._key_press():
 				fg = self._whatsapp_window()
-				if fg is None or not self._should_step(fg, allow_slider=True):
+				if fg is None:
+					return self._pass_through(gesture)
+				if self._step_chat_list_filtered(fg, forward=True):
+					return
+				if not self._should_step(fg, allow_slider=True):
 					return self._pass_through(gesture)
 				self._step(fg, forward=True, cross_message=True)
 		finally:
@@ -4591,7 +5241,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		try:
 			with self._key_press():
 				fg = self._whatsapp_window()
-				if fg is None or not self._should_step(fg, allow_slider=True):
+				if fg is None:
+					return self._pass_through(gesture)
+				if self._step_chat_list_filtered(fg, forward=False):
+					return
+				if not self._should_step(fg, allow_slider=True):
 					return self._pass_through(gesture)
 				self._step(fg, forward=False, cross_message=True)
 		finally:
@@ -4983,6 +5637,28 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		finally:
 			self._record_timing("smartShiftTab", (time.perf_counter() - t0) * 1000.0)
 
+	def _check_chat_closed_after_escape(self, fg, prev_title, prev_msg_count):
+		"""Speak 'Chat is now closed' only if Escape actually closed an open chat (not a menu/popup)."""
+		if self._terminated or not get_setting("announceChatClosed"):
+			return
+		cur_fg = self._whatsapp_window() or fg
+		if cur_fg is None:
+			return
+		try:
+			focus = api.getFocusObject()
+		except Exception:
+			focus = None
+		if focus is not None and in_popup_or_dialog(focus):
+			return
+		(_msg_node, kids), _chat = self._lists(cur_fg, force=True)
+		new_title = clean_window_title(_name(cur_fg))
+		closed = (prev_msg_count > 0 and len(kids or ()) == 0) or (
+			bool(prev_title) and not new_title and len(kids or ()) == 0
+		)
+		if closed:
+			# Translators: Spoken when Escape closes a private chat, group, channel, or community.
+			speak_now(_("Chat is now closed"))
+
 	@script(
 		# Translators: Description shown in NVDA's Input Gestures dialog.
 		description=_("Escape: close popups normally, or go back to chat list from messages"),
@@ -5001,12 +5677,33 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					return self._pass_through(gesture)
 				if in_popup_or_dialog(focus):
 					return self._pass_through(gesture)
+				announce_close = bool(get_setting("announceChatClosed"))
+				prev_title = ""
+				prev_msg_count = 0
+				if announce_close:
+					prev_title = clean_window_title(_name(fg))
+					(_msg_node, kids), _chat = self._lists(fg)
+					prev_msg_count = len(kids or ())
 				if role_is(focus, *EDIT_ROLES) and not (self._walking() and not is_focusable(self._container)):
-					return self._pass_through(gesture)
+					self._pass_through(gesture)
+					if announce_close and (prev_msg_count > 0 or prev_title):
+						try:
+							core.callLater(300, self._check_chat_closed_after_escape, fg, prev_title, prev_msg_count)
+						except Exception:
+							pass
+					return
 				if (self._walking() and not is_focusable(self._container)) or self._should_step(fg, allow_slider=True):
 					if self._go_to_chat_list(fg):
+						if announce_close:
+							# Translators: Spoken when Escape closes a private chat, group, channel, or community.
+							speak_now(_("Chat is now closed"))
 						return
 				self._pass_through(gesture)
+				if announce_close and (prev_msg_count > 0 or prev_title):
+					try:
+						core.callLater(300, self._check_chat_closed_after_escape, fg, prev_title, prev_msg_count)
+					except Exception:
+						pass
 		finally:
 			self._record_timing("smartEscape", (time.perf_counter() - t0) * 1000.0)
 
@@ -5112,7 +5809,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		container = self._current_container(fg)
 		if container is None:
 			return self._pass_through(gesture)
-		text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones)
+		text = message_text(container, clean_hints=self._silence_hints, clean_phones=self._filter_phones, read_album_captions=bool(get_setting("readAlbumCaptions")))
 		if not text:
 			return self._pass_through(gesture)
 		try:
@@ -5410,6 +6107,68 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._pass_through(gesture)
 		# Translators: Label for the Video Call button in a chat.
 		self._focus_call_control(fg, VIDEO_CALL_WORDS, _("Video call"))
+
+	def _invoke_call_control(self, fg, action):
+		if action == "accept":
+			# Check active-call state first so we never try to accept while already in a call.
+			active_btn = find_control_by_words_roles(
+				fg, _ACTIVE_CALL_BUTTON_WORDS, roles=("BUTTON", "TOGGLEBUTTON")
+			)
+			if active_btn is not None:
+				# Translators: Spoken when pressing the accept-call shortcut while a call is already active.
+				speak_now(_("A call is already in progress."))
+				return False
+			words = _parse_word_list(get_setting("callAcceptWords"), CALL_ACCEPT_DEFAULT)
+		else:
+			words = _parse_word_list(get_setting("callDeclineWords"), CALL_DECLINE_DEFAULT)
+		btn = find_control_by_words_roles(fg, words, roles=("BUTTON", "TOGGLEBUTTON"))
+		if btn is None:
+			# Translators: Spoken when no incoming call accept or decline button is found.
+			speak_now(_("No incoming call found."))
+			return False
+		self._internal_focus = True
+		try:
+			btn.setFocus()
+		except Exception:
+			pass
+		finally:
+			self._internal_focus = False
+		try:
+			btn.doAction()
+		except Exception:
+			if not _click_object_screen_center(btn):
+				# Translators: Spoken when the call button was found and focused but could not be pressed automatically.
+				speak_now(_("Focused {label}. Press Enter.").format(label=describe_control_label(btn)))
+				return False
+		if action == "accept":
+			# Translators: Spoken after pressing the incoming call Accept button.
+			speak_now(_("Accepted call."))
+		else:
+			# Translators: Spoken after pressing the incoming call Decline button.
+			speak_now(_("Declined call."))
+		return True
+
+	@script(
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Accept an incoming WhatsApp call when Call shortcuts is enabled (Ctrl+Alt+A)"),
+		category=CATEGORY,
+	)
+	def script_acceptCall(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None or not get_setting("callShortcuts"):
+			return self._pass_through(gesture)
+		self._invoke_call_control(fg, "accept")
+
+	@script(
+		# Translators: Description shown in NVDA's Input Gestures dialog.
+		description=_("Decline an incoming WhatsApp call when Call shortcuts is enabled (Ctrl+Alt+D)"),
+		category=CATEGORY,
+	)
+	def script_declineCall(self, gesture):
+		fg = self._whatsapp_window()
+		if fg is None or not get_setting("callShortcuts"):
+			return self._pass_through(gesture)
+		self._invoke_call_control(fg, "decline")
 
 	@script(
 		# Translators: Description shown in NVDA's Input Gestures dialog.
