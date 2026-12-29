@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-"""WhatsApp Focus Walker 0.9.10 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.11 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -38,7 +38,7 @@ Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and 
   - Automatically check for updates (on by default; checks on NVDA startup and
     when WhatsApp opens with a 2-minute safety gap, retries transient network
     errors up to 3 total attempts, and notifies each version once, plus
-    "Check for updates now" button, Alt+Shift+U, and NVDA+Ctrl+U).
+    "Check for updates now" button, Alt+Shift+U, and NVDA+Ctrl+Shift+U).
   - Show all chats in the chat list (on by default; never filters, hides, or reorders chats).
   - Cache lifetime (seconds): default 5 (range 1-120), applied immediately on save.
 
@@ -118,7 +118,7 @@ except Exception:  # pragma: no cover
 
 # Translators: Category name shown in NVDA Input Gestures and Settings dialogs.
 CATEGORY = _("WhatsApp Focus Walker")
-ADDON_VERSION = "0.9.10"
+ADDON_VERSION = "0.9.11"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -393,7 +393,7 @@ _USAGE_HINT_PATTERNS = (
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
 # Translators: Full Quick Help guide shown in a Browse Mode reading window when pressing Ctrl+F1 or Alt+Shift+H.
-HELP_TEXT = _("""WhatsApp Focus Walker 0.9.10 - Quick Help Guide
+HELP_TEXT = _("""WhatsApp Focus Walker 0.9.11 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -421,7 +421,7 @@ HELP_TEXT = _("""WhatsApp Focus Walker 0.9.10 - Quick Help Guide
 - Open NVDA Menu -> Preferences -> Settings -> WhatsApp Focus Walker:
   - When WhatsApp opens (also after opening a chat): Do nothing (default), Focus the message edit box, or Open the full chat.
   - Automatically check for updates: On by default (checks GitHub on NVDA startup and when WhatsApp opens with a 2-minute safety gap, retries transient network errors up to 3 attempts, and notifies each version once).
-  - Check for updates now button: matches Alt+Shift+U, NVDA+Ctrl+U, and the NVDA Tools menu entry.
+  - Check for updates now button: matches Alt+Shift+U, NVDA+Ctrl+Shift+U, and the NVDA Tools menu entry.
   - Show all chats in the chat list: On by default (never filters, hides, or reorders chats).
   - Cache lifetime (seconds): Default 5 (range 1 to 120), applied immediately on save with no restart. The cache remembers the window's structure, and that structure changes when a chat opens or the window changes, so a longer value makes keys faster but leaves the add-on acting on stale structure. When expired, keys serve the previous entry immediately while refreshing in the background.
 
@@ -525,7 +525,7 @@ _SHORTCUT_GESTURES = {
 	"kb:alt+0": "closeMediaPlayer",
 	"kb:alt+shift+l": "repeatLastSpoken",
 	"kb:alt+shift+u": "checkForUpdates",
-	"kb:nvda+control+u": "checkForUpdates",
+	"kb:nvda+control+shift+u": "checkForUpdates",
 	"kb:control+shift+h": "toggleHints",
 	"kb:control+f1": "showHelp",
 	"kb:alt+shift+h": "showHelp",
@@ -6053,7 +6053,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				data["skipped_version"] = ver
 				save_update_state(data)
 				# Translators: Spoken after the user skips notifications for an update version.
-				speak_now(_("Skipped version {version}. You can check again anytime from NVDA Tools menu, Alt+Shift+U, or NVDA+Ctrl+U.").format(version=ver))
+				speak_now(_("Skipped version {version}. You can check again anytime from NVDA Tools menu, Alt+Shift+U, or NVDA+Ctrl+Shift+U.").format(version=ver))
 		except Exception as e:
 			if manual:
 				self._log_update_info(f"update dialog failed for {ver}: {type(e).__name__}: {e}; using browseableMessage fallback")
@@ -6073,7 +6073,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@script(
 		# Translators: Description shown in NVDA's Input Gestures dialog.
-		description=_("Check GitHub for a newer WhatsApp Focus Walker update (Alt+Shift+U or NVDA+Ctrl+U)"),
+		description=_("Check GitHub for a newer WhatsApp Focus Walker update (Alt+Shift+U or NVDA+Ctrl+Shift+U)"),
 		category=CATEGORY,
 	)
 	def script_checkForUpdates(self, gesture):
