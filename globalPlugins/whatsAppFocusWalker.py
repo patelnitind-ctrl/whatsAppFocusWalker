@@ -14,12 +14,15 @@
 # You should have received a copy of the GNU General Public License
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-"""WhatsApp Focus Walker 0.9.13 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.14 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
   WhatsApp Desktop so every chat (read and unread, including older scrolled-out chats)
   stays visible and reachable without triggering WhatsApp's unread filter or "Open context menu".
+- Editable fields (compose box, search box, any EDITABLETEXT or DOCUMENT focus):
+  _pass_through hands keys on via nextHandler() when available (gesture.send() fallback)
+  so NVDA caret movement and character echo work normally.
 - Message area (only when focus is verifiably inside the open chat's message list):
   Down / Up / Right / Left Arrows step through message parts (text, Play, Download,
   slider, menu, checkbox) and move to the next / previous message.
@@ -48,8 +51,9 @@ Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and 
     and Store build support (experimental).
 - NVDA Menu > Tools > WhatsApp Focus Walker submenu: launch or force close
   WhatsApp Stable / Beta (with confirmation before closing).
-- F11 writes both whatsapp-focus-dump.txt and a full-tree background diagnostic
-  whatsapp-focus-dump-store.txt to inspect real Microsoft Store build trees.
+- F11 writes structure-only whatsapp-focus-dump.txt and (on a background thread)
+  whatsapp-focus-dump-store.txt — no names, descriptions, values, message text,
+  or contact names, so both files are safe to share.
 
 Zero interference in any other app (Chrome, Edge, Notepad, Explorer, etc.).
 """
@@ -128,7 +132,7 @@ except Exception:  # pragma: no cover
 
 # Translators: Category name shown in NVDA Input Gestures and Settings dialogs.
 CATEGORY = _("WhatsApp Focus Walker")
-ADDON_VERSION = "0.9.13"
+ADDON_VERSION = "0.9.14"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -485,11 +489,12 @@ _USAGE_HINT_PATTERNS = (
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
 # Translators: Full Quick Help guide shown in a Browse Mode reading window when pressing Ctrl+F1 or Alt+Shift+H.
-HELP_TEXT = _("""WhatsApp Focus Walker 0.9.13 - Quick Help Guide
+HELP_TEXT = _("""WhatsApp Focus Walker 0.9.14 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
     In chat list: pass straight through to WhatsApp so every chat (read and unread, including older scrolled-out chats) stays visible and reachable. Never triggers the unread filter or "Open context menu".
+    In text boxes (compose box, search box, any editable field or document focus): handed on via nextHandler() so NVDA caret movement and character echo work normally.
     In messages (when focus is inside the open chat's message list): step through message text, Play/Pause, Download, seek slider, menu, checkbox, and next / previous message. On sliders, Left/Right seek normally.
 - Enter:
     Passes through unchanged everywhere (chat list, messages, message box) so Enter keeps WhatsApp's normal behavior.
@@ -522,7 +527,7 @@ HELP_TEXT = _("""WhatsApp Focus Walker 0.9.13 - Quick Help Guide
   - Read album captions: Off by default. Prefixes photo album captions with "Caption:".
   - Chat filter (arrow navigation only): Off by default. When enabled, Down/Up skip non-matching chats (All chats, Private chats only, Groups only, Channels only, Unread only) without changing or hiding anything in WhatsApp's own list. Works alongside Alt+Shift+P.
   - Store build support (experimental): Off by default. Adds fallback detection for the Microsoft Store WhatsApp Desktop build (deeper WebView2/DesktopChildSiteBridge scan, structural non-LIST containers, descendant label lookup, six-item rail position fallback with spoken notice, tree-order message/chat fallback when rects/text are missing, and a one-time Browse Mode hint telling you F5 switches mode).
-- F11 writes whatsapp-focus-dump.txt and (in the background) a full-tree whatsapp-focus-dump-store.txt next to it for Store build diagnostics.
+- F11 writes structure-only whatsapp-focus-dump.txt and (in the background) whatsapp-focus-dump-store.txt next to it — no names, descriptions, values, message text, or contact names, so both are safe to share.
 - NVDA Menu -> Tools -> WhatsApp Focus Walker submenu:
   - Launch WhatsApp (Stable) / Launch WhatsApp Beta
   - Force close WhatsApp (Stable) / Force close WhatsApp (Beta) (asks for confirmation first)
@@ -557,7 +562,7 @@ HELP_TEXT = _("""WhatsApp Focus Walker 0.9.13 - Quick Help Guide
 - Ctrl+Shift+S: Select or Unselect message (alias for Shift+Space).
 - Ctrl+Shift+H: Toggle silencing repetitive WhatsApp usage hints.
 - Ctrl+F1 / Alt+Shift+H: Open this Help window.
-- F11: Write a diagnostic dump to Documents\\whatsapp-focus-dump.txt (includes key/scan timings, max slice duration, update check status, and redacts login pairing codes).
+- F11: Write structure-only diagnostic dumps to Documents\\whatsapp-focus-dump.txt and Documents\\whatsapp-focus-dump-store.txt (no message text or contact names — safe to share).
 
 Press Escape to close this window.""")
 
@@ -2808,6 +2813,28 @@ def find_first_unread_message(kids):
 	return kids[-1], False
 
 
+def _is_editable_focus(focus):
+	"""Return True for any EDITABLETEXT or DOCUMENT focus, or a child inside EDITABLETEXT.
+
+	Does not treat an ancestor DOCUMENT root as editable because WebView2 wraps
+	the entire WhatsApp UI inside a DOCUMENT node.
+	"""
+	if focus is None:
+		return False
+	if role_is(focus, *EDIT_ROLES):
+		return True
+	cur = _parent(focus)
+	for _ in range(4):
+		if cur is None:
+			break
+		if role_is(cur, "EDITABLETEXT"):
+			return True
+		if role_is(cur, *LIST_ROLES, "WINDOW", "DESKTOP", "DOCUMENT"):
+			break
+		cur = _parent(cur)
+	return False
+
+
 def find_editable(foreground, store_fallback=False):
 	fallback = None
 	for node, _depth in iter_descendants(foreground, max_depth=12, cap=1200):
@@ -4352,6 +4379,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		return None
 
 	def _pass_through(self, gesture):
+		nh = globals().get("nextHandler")
+		if callable(nh):
+			try:
+				return nh()
+			except Exception:
+				pass
 		try:
 			gesture.send()
 		except Exception:
@@ -4714,7 +4747,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				focus = api.getFocusObject()
 			except Exception:
 				return None
-		if focus is None or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+		if focus is None or _is_editable_focus(focus) or in_popup_or_dialog(focus):
 			return None
 		# Fast path: reuse cached row as long as the window and chat list node are unchanged.
 		fkey = element_key(focus)
@@ -4735,7 +4768,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _focus_in_message_list(self, fg, focus):
 		"""Return True ONLY when focus is verifiably inside the open chat's message list."""
-		if focus is None or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+		if focus is None or _is_editable_focus(focus) or in_popup_or_dialog(focus):
 			return False
 		if self._chat_row_from_focus(fg, focus) is not None:
 			return False
@@ -4965,7 +4998,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			focus = api.getFocusObject()
 		except Exception:
 			return False
-		if focus is None or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+		if focus is None or _is_editable_focus(focus) or in_popup_or_dialog(focus):
 			if self._walking():
 				self._reset()
 			return False
@@ -5796,7 +5829,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					focus = api.getFocusObject()
 				except Exception:
 					return self._pass_through(gesture)
-				if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+				if role_is(focus, "SLIDER") or _is_editable_focus(focus) or in_popup_or_dialog(focus):
 					return self._pass_through(gesture)
 				if self._chat_row_from_focus(fg, focus) is not None:
 					if self._walking():
@@ -5825,7 +5858,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					focus = api.getFocusObject()
 				except Exception:
 					return self._pass_through(gesture)
-				if role_is(focus, "SLIDER") or role_is(focus, *EDIT_ROLES) or in_popup_or_dialog(focus):
+				if role_is(focus, "SLIDER") or _is_editable_focus(focus) or in_popup_or_dialog(focus):
 					return self._pass_through(gesture)
 				if self._chat_row_from_focus(fg, focus) is not None:
 					if self._walking():
@@ -7453,8 +7486,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	)
 	def script_dump(self, gesture):
 		fg = self._whatsapp_window()
+		fg_rect = _fg_norm_rect(fg) if fg is not None else None
 		lines = []
-		lines.append(f"WhatsApp Focus Walker {ADDON_VERSION} diagnostic dump")
+		lines.append(f"WhatsApp Focus Walker {ADDON_VERSION} diagnostic dump (structure only - no message text or contact names)")
 		lines.append("NVDA: %s" % (getattr(buildVersion, "version", "unknown") if buildVersion else "unknown"))
 		lines.append("Time: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
 		browse_active = gesture_is_browse_mode()
@@ -7484,7 +7518,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if fg is None:
 			lines.append("Foreground window is not WhatsApp Desktop.")
 		else:
-			lines.append("Window: %s" % _name(fg))
+			lines.append("Window: %s" % self._describe(fg, fg_rect=fg_rect))
 			lines.append("App module: %s" % _app_name(fg))
 		try:
 			focus = api.getFocusObject()
@@ -7503,25 +7537,27 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		lines.append("")
 		lines.append("== Focus chain ==")
 		cur = focus
-		for _i in range(12):
+		for depth_i in range(12):
 			if cur is None:
 				break
-			lines.append(self._describe(cur))
+			lines.append("depth=%d %s" % (depth_i, self._describe(cur, fg_rect=fg_rect)))
 			cur = _parent(cur)
 		lines.append("")
 		lines.append("== Focus subtree ==")
-		lines.extend(self._dump_tree(focus, 0, 5))
+		lines.extend(self._dump_tree(focus, 0, 5, fg_rect=fg_rect))
 		lines.append("")
 		lines.append("== Lists found ==")
 		if fg is not None:
-			for node, kids in find_lists(fg):
-				lines.append("%s children=%d avg=%0.1f" % (self._describe(node), len(kids), avg_name_len(kids)))
+			found_lists = find_lists(fg)
+			lines.append("list_count=%d" % len(found_lists))
+			for node, kids in found_lists:
+				lines.append("%s child_count=%d avg=%0.1f" % (self._describe(node, fg_rect=fg_rect), len(kids), avg_name_len(kids)))
 				for k in kids[:6]:
-					lines.append("    - %s" % self._describe(k))
+					lines.append("    - %s" % self._describe(k, fg_rect=fg_rect))
 		lines.append("")
 		lines.append("== Message container guess ==")
 		container = find_message_container(focus)
-		lines.append(self._describe(container) if container is not None else "none")
+		lines.append(self._describe(container, fg_rect=fg_rect) if container is not None else "none")
 		dump_text = "\n".join(lines)
 		if link_code:
 			dump_text = dump_text.replace(link_code, "[REDACTED-CODE]")
@@ -7531,8 +7567,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			# Translators: Spoken when writing the diagnostic dump file fails.
 			speak_now(_("Could not write the diagnostic dump."))
 			return
-		# Snapshot all settings on the main thread, then build and write the fuller
-		# Store-build diagnostic dump in a background thread so F11 never freezes NVDA.
+		# Snapshot non-sensitive metadata on the main thread, then build and write the fuller
+		# structure-only Store-build diagnostic dump on a background thread so F11 never freezes NVDA.
 		settings_snapshot = {k: get_setting(k) for k in DEFAULT_SETTINGS}
 		header_snapshot = {
 			"addon_version": ADDON_VERSION,
@@ -7541,7 +7577,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			"time": time.strftime("%Y-%m-%d %H:%M:%S"),
 			"browse_mode": browse_active,
 			"settings": settings_snapshot,
-			"window_title": _name(fg) if fg is not None else "",
 			"window_app": _app_name(fg),
 			"focus_app": _app_name(focus),
 			"process_name": self._process_name(fg or focus),
@@ -7582,17 +7617,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		return ""
 
 	def _describe_store_node(self, obj, depth, path_str, fg_rect, kids_count):
+		"""Describe a UIA node using structure only (no name, description, value, or coordinates)."""
 		if obj is None:
 			return f"depth={depth} path={path_str} None"
 		cls = _node_class_name(obj)
-		r = _norm_rect(obj, fg_rect)
-		rect_txt = "None" if r is None else "(%.0f,%.0f,%.0f,%.0f)" % r
-		nm = _name(obj)[:120]
-		ds = _desc(obj)[:120]
-		val = _value(obj)[:80]
+		has_rect = _norm_rect(obj, fg_rect) is not None
 		return (
-			"depth=%d path=%s role=%s name=%r desc=%r value=%r class=%r app=%r rect=%s children=%d"
-			% (depth, path_str, role_text(obj), nm, ds, val, cls, _app_name(obj), rect_txt, kids_count)
+			"depth=%d path=%s role=%s class=%r app=%r has_rect=%s children=%d"
+			% (depth, path_str, role_text(obj), cls, _app_name(obj), has_rect, kids_count)
 		)
 
 	def _build_store_dump_text(
@@ -7604,7 +7636,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		max_depth=STORE_SCAN_MAX_DEPTH,
 		cap=STORE_SCAN_NODE_CAP,
 	):
-		"""Build the full-window diagnostic text and stats for whatsapp-focus-dump-store.txt."""
+		"""Build the structure-only full-window diagnostic text and stats for whatsapp-focus-dump-store.txt."""
 		if header_snapshot is None:
 			header_snapshot = {
 				"addon_version": ADDON_VERSION,
@@ -7613,17 +7645,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				"time": time.strftime("%Y-%m-%d %H:%M:%S"),
 				"browse_mode": gesture_is_browse_mode(),
 				"settings": {k: get_setting(k) for k in DEFAULT_SETTINGS},
-				"window_title": _name(fg) if fg is not None else "",
 				"window_app": _app_name(fg),
 				"focus_app": _app_name(focus),
 				"process_name": self._process_name(fg or focus),
 			}
 		lines = []
-		lines.append(f"WhatsApp Focus Walker {header_snapshot['addon_version']} Store build diagnostic dump")
+		lines.append(f"WhatsApp Focus Walker {header_snapshot['addon_version']} Store build diagnostic dump (structure only - no message text or contact names)")
 		lines.append(f"NVDA: {header_snapshot['nvda_version']}")
 		lines.append(f"Windows: {header_snapshot['windows_version']}")
 		lines.append(f"Time: {header_snapshot['time']}")
-		lines.append(f"Window title: {header_snapshot['window_title'] or '(none)'}")
 		lines.append(f"Window appModule.appName: {header_snapshot['window_app'] or '(none)'}")
 		lines.append(f"Focus appModule.appName: {header_snapshot['focus_app'] or '(none)'}")
 		lines.append(f"Process name: {header_snapshot['process_name'] or '(none)'}")
@@ -7704,11 +7734,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			)
 			if scan_stats["lists"]:
 				for node, kids in scan_stats["lists"]:
-					r = _norm_rect(node, fg_rect)
-					rtxt = "None" if r is None else "(%.0f,%.0f,%.0f,%.0f)" % r
+					has_rect = _norm_rect(node, fg_rect) is not None
 					lines.append(
-						"  - role=%s name=%r children=%d rect=%s"
-						% (role_text(node), _name(node)[:120], len(kids), rtxt)
+						"  - role=%s class=%r children=%d has_rect=%s"
+						% (role_text(node), _node_class_name(node), len(kids), has_rect)
 					)
 			else:
 				lines.append("  (find_lists returned 0 lists)")
@@ -7726,11 +7755,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			for lkey, lwords, lroles in lookup_specs:
 				cand, reason = find_control_lookup_diagnostic(fg, lwords, roles=lroles)
 				if cand is not None:
-					r = _norm_rect(cand, fg_rect)
-					rtxt = "None" if r is None else "(%.0f,%.0f,%.0f,%.0f)" % r
+					has_rect = _norm_rect(cand, fg_rect) is not None
 					lines.append(
-						"  %s: FOUND role=%s name=%r desc=%r rect=%s (%s)"
-						% (lkey, role_text(cand), _name(cand)[:120], _desc(cand)[:120], rtxt, reason)
+						"  %s: FOUND role=%s class=%r has_rect=%s (%s)"
+						% (lkey, role_text(cand), _node_class_name(cand), has_rect, reason)
 					)
 				else:
 					lines.append(f"  {lkey}: NONE ({reason})")
@@ -7775,9 +7803,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			store_path = None
 		if store_path and stats is not None:
 			if stats["hit_cap"]:
-				# Translators: Spoken after writing both diagnostic dumps when the Store dump hit its node cap.
+				# Translators: Spoken after writing both structure-only diagnostic dumps when the Store dump hit its node cap.
 				msg = _(
 					"Diagnostic dump saved to: {path} and {store_path}. "
+					"It contains no message text, so it is safe to share. "
 					"Store dump summary: {nodes} nodes, deepest depth {depth}, node cap reached, {lists} list nodes."
 				).format(
 					path=main_path,
@@ -7787,9 +7816,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					lists=stats["list_role_count"],
 				)
 			else:
-				# Translators: Spoken after writing both diagnostic dumps when the Store dump finished below the node cap.
+				# Translators: Spoken after writing both structure-only diagnostic dumps when the Store dump finished below the node cap.
 				msg = _(
 					"Diagnostic dump saved to: {path} and {store_path}. "
+					"It contains no message text, so it is safe to share. "
 					"Store dump summary: {nodes} nodes, deepest depth {depth}, cap not reached, {lists} list nodes."
 				).format(
 					path=main_path,
@@ -7799,38 +7829,39 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					lists=stats["list_role_count"],
 				)
 		else:
-			# Translators: Spoken when the regular dump succeeded but the extended Store dump could not be written.
-			msg = _("Diagnostic dump saved to: {path}. Could not write the Store diagnostic dump.").format(
-				path=main_path
-			)
+			# Translators: Spoken when the regular structure-only dump succeeded but the extended Store dump could not be written.
+			msg = _(
+				"Diagnostic dump saved to: {path}. "
+				"It contains no message text, so it is safe to share. "
+				"Could not write the Store diagnostic dump."
+			).format(path=main_path)
 		try:
 			core.callLater(0, speak_now, msg)
 		except Exception:
 			speak_now(msg)
 
-	def _describe(self, obj):
+	def _describe(self, obj, fg_rect=None):
+		"""Describe a UIA node using structure only (no name, description, value, or coordinates)."""
 		if obj is None:
 			return "None"
-		cls = ""
-		try:
-			cls = obj.windowClassName or ""
-		except Exception:
-			pass
-		return "role=%s name=%r value=%r class=%r app=%r" % (
+		cls = _node_class_name(obj)
+		kids_count = len(_children(obj))
+		has_rect = _norm_rect(obj, fg_rect) is not None
+		return "role=%s class=%r children=%d has_rect=%s app=%r" % (
 			role_text(obj),
-			_name(obj)[:200],
-			_value(obj)[:80],
 			cls,
+			kids_count,
+			has_rect,
 			_app_name(obj),
 		)
 
-	def _dump_tree(self, obj, depth, max_depth):
+	def _dump_tree(self, obj, depth, max_depth, fg_rect=None):
 		out = []
 		if obj is None or depth > max_depth:
 			return out
-		out.append("%s%s" % ("  " * depth, self._describe(obj)))
+		out.append("%sdepth=%d %s" % ("  " * depth, depth, self._describe(obj, fg_rect=fg_rect)))
 		for c in _children(obj)[:40]:
-			out.extend(self._dump_tree(c, depth + 1, max_depth))
+			out.extend(self._dump_tree(c, depth + 1, max_depth, fg_rect=fg_rect))
 		return out
 
 	def _write_named_dump(self, text, filename, preferred_dir=None):

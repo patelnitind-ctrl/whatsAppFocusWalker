@@ -747,7 +747,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.13", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.14", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
 				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
@@ -794,11 +794,17 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					dump_txt = f.read()
 				self.assertIn("Phone-link code detected: True", dump_txt)
 				self.assertNotIn("A7K9-M2P4", dump_txt)
+				self.assertNotIn("A7K9M2P4", dump_txt)
+				self.assertNotIn("name=", dump_txt)
+				self.assertNotIn("desc=", dump_txt)
+				self.assertNotIn("value=", dump_txt)
 				with open(os.path.join(tmp, "whatsapp-focus-dump-store.txt"), encoding="utf-8") as f:
 					store_txt = f.read()
 				self.assertNotIn("A7K9-M2P4", store_txt)
 				self.assertNotIn("A7K9M2P4", store_txt)
-				self.assertIn("[REDACTED-CODE]", store_txt)
+				self.assertNotIn("name=", store_txt)
+				self.assertNotIn("desc=", store_txt)
+				self.assertNotIn("value=", store_txt)
 			finally:
 				for k, v in old.items():
 					if v is not None:
@@ -1700,19 +1706,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			{"tag_name": "v9.9.9-beta", "draft": True, "prerelease": True, "assets": []},
 			{"tag_name": "v0.9.4-beta", "draft": False, "prerelease": True, "assets": []},
 			{
-				"tag_name": "v0.9.14-beta",
+				"tag_name": "v0.9.15-beta",
 				"draft": False,
 				"prerelease": True,
-				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.14-beta",
+				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.15-beta",
 				"assets": [{
-					"name": "whatsAppFocusWalker-0.9.14.nvda-addon",
-					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.14-beta/whatsAppFocusWalker-0.9.14.nvda-addon",
+					"name": "whatsAppFocusWalker-0.9.15.nvda-addon",
+					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.15-beta/whatsAppFocusWalker-0.9.15.nvda-addon",
 				}],
 			},
 		]
 		rel = mod.parse_release_payload(payload)
 		self.assertIsNotNone(rel)
-		self.assertEqual(rel["version"], "v0.9.14-beta")
+		self.assertEqual(rel["version"], "v0.9.15-beta")
 
 		# Detailed fetch retries once on network error, falls back to /latest, and reports errors cleanly.
 		orig_fetch_json = mod._fetch_release_json
@@ -1726,7 +1732,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 
 			mod._fetch_release_json = _flaky
 			got, err = mod.fetch_latest_release_detailed(retry_delay=0.0)
-			self.assertEqual(got["version"], "v0.9.14-beta")
+			self.assertEqual(got["version"], "v0.9.15-beta")
 			self.assertEqual(err, "")
 			self.assertEqual(calls[0], mod.GITHUB_RELEASES_API)
 			self.assertEqual(calls[2], mod.GITHUB_LATEST_RELEASE_API)
@@ -1783,8 +1789,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.plugin._update_dialog_open = False
-				self.assertTrue(any(f"New version v0.9.14-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
-				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.14-beta")
+				self.assertTrue(any(f"New version v0.9.15-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.15-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -2260,19 +2266,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			orig_fetch_det = mod.fetch_latest_release_detailed
 			state_file = os.path.join(tmp, "state.json")
 			rel_13 = {
-				"version": "v0.9.14-beta",
-				"tag_name": "v0.9.14-beta",
-				"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.14-beta",
-				"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.14-beta/whatsAppFocusWalker-0.9.14.nvda-addon",
-				"asset_name": "whatsAppFocusWalker-0.9.14.nvda-addon",
+				"version": "v0.9.15-beta",
+				"tag_name": "v0.9.15-beta",
+				"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.15-beta",
+				"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.15-beta/whatsAppFocusWalker-0.9.15.nvda-addon",
+				"asset_name": "whatsAppFocusWalker-0.9.15.nvda-addon",
 				"notes": "Test release 13",
 			}
-			rel_14 = dict(rel_13, version="v0.9.15-beta", tag_name="v0.9.15-beta")
+			rel_14 = dict(rel_13, version="v0.9.16-beta", tag_name="v0.9.16-beta")
 			try:
 				mod._update_state_path = lambda: state_file
 				mod.save_update_state({"last_check": 0.0, "skipped_version": "", "notified_version": ""})
 
-				# First auto-check announces v0.9.14-beta and persists notified_version.
+				# First auto-check announces v0.9.15-beta and persists notified_version.
 				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_13, "")
 				state["messages"].clear()
 				state["browseable"].clear()
@@ -2282,10 +2288,10 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.14-beta", state["messages"][0])
-				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.14-beta")
+				self.assertIn("v0.9.15-beta", state["messages"][0])
+				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.15-beta")
 
-				# Second auto-check for the same v0.9.14-beta stays completely silent.
+				# Second auto-check for the same v0.9.15-beta stays completely silent.
 				state["messages"].clear()
 				state["browseable"].clear()
 				self.plugin._update_worker(manual=False)
@@ -2295,19 +2301,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertEqual(state["messages"], [])
 				self.assertEqual(state["browseable"], [])
 
-				# Manual check still reports v0.9.14-beta even after it was auto-notified.
+				# Manual check still reports v0.9.15-beta even after it was auto-notified.
 				state["messages"].clear()
 				self.plugin._update_worker(manual=True)
 				while state["call_later"]:
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.14-beta", state["messages"][0])
+				self.assertIn("v0.9.15-beta", state["messages"][0])
 
 				# Skipped version still suppresses auto-check.
 				st = mod.load_update_state()
-				st["skipped_version"] = "v0.9.15-beta"
-				st["notified_version"] = "v0.9.14-beta"
+				st["skipped_version"] = "v0.9.16-beta"
+				st["notified_version"] = "v0.9.15-beta"
 				mod.save_update_state(st)
 				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_14, "")
 				state["messages"].clear()
@@ -2326,8 +2332,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.15-beta", state["messages"][0])
-				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.15-beta")
+				self.assertIn("v0.9.16-beta", state["messages"][0])
+				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.16-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -2343,11 +2349,11 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(mod.UPDATE_DIALOG_DELAY_MS, 500)
 
 		rel = {
-			"version": "v0.9.14-beta",
-			"tag_name": "v0.9.14-beta",
-			"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.14-beta",
-			"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.14-beta/whatsAppFocusWalker-0.9.14.nvda-addon",
-			"asset_name": "whatsAppFocusWalker-0.9.14.nvda-addon",
+			"version": "v0.9.15-beta",
+			"tag_name": "v0.9.15-beta",
+			"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.15-beta",
+			"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.15-beta/whatsAppFocusWalker-0.9.15.nvda-addon",
+			"asset_name": "whatsAppFocusWalker-0.9.15.nvda-addon",
 			"notes": "Fix NVDA crash on update check",
 		}
 		orig_wx = mod.wx
@@ -2485,7 +2491,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				wx_timers[0].fn(*wx_timers[0].args, **wx_timers[0].kwargs)
 				self.assertEqual(len(created_dialogs), 0)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.14-beta", state["messages"][0])
+				self.assertIn("v0.9.15-beta", state["messages"][0])
 				self.assertEqual(len(state["browseable"]), 1)
 				self.assertIn("Fix NVDA crash on update check", state["browseable"][0][1])
 				self.assertIn(rel["download_url"], state["browseable"][0][1])
@@ -3183,7 +3189,8 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 
 	def test_f11_store_dump_writer_contents_and_background_summary(self):
 		st = self._build_fake_store_tree()
-		# Add a long name & desc to verify 120-char truncation, plus a fake pairing code to verify redaction.
+		# Add node text, desc, value, and a fake pairing code: NONE of these may appear in either dump.
+		st.fg.name = "Secret Contact Group"
 		long_node = st.doc.add_child(
 			FakeObj(FakeRole.STATICTEXT, "N" * 160, desc="D" * 160, value="V" * 10, app="whatsapp.root", location=(0, 0, 0, 0), cls="StoreText")
 		)
@@ -3206,11 +3213,35 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 				store_path = os.path.join(tmp, "whatsapp-focus-dump-store.txt")
 				self.assertTrue(os.path.isfile(main_path))
 				self.assertTrue(os.path.isfile(store_path))
+				with open(main_path, encoding="utf-8") as f:
+					main_txt = f.read()
 				with open(store_path, encoding="utf-8") as f:
 					txt = f.read()
+
+				# Structure-only checks for BOTH dumps: no names, descriptions, values, window titles, contacts, or messages.
+				for label, content in (("main", main_txt), ("store", txt)):
+					self.assertNotIn("name=", content, msg=label)
+					self.assertNotIn("desc=", content, msg=label)
+					self.assertNotIn("value=", content, msg=label)
+					self.assertNotIn("Window title:", content, msg=label)
+					self.assertNotIn("Secret Contact Group", content, msg=label)
+					self.assertNotIn("Alice", content, msg=label)
+					self.assertNotIn("Bob", content, msg=label)
+					self.assertNotIn("Hello from Store build", content, msg=label)
+					self.assertNotIn("Are you there?", content, msg=label)
+					self.assertNotIn("N" * 20, content, msg=label)
+					self.assertNotIn("D" * 20, content, msg=label)
+					self.assertNotIn("V" * 10, content, msg=label)
+					self.assertNotIn("B2C4-D6E8", content, msg=label)
+					self.assertNotIn("B2C4D6E8", content, msg=label)
+					self.assertIn("role=", content, msg=label)
+					self.assertIn("class=", content, msg=label)
+					self.assertIn("depth=", content, msg=label)
+					self.assertIn("children=", content, msg=label)
+					self.assertIn("has_rect=", content, msg=label)
+
 				self.assertIn(f"WhatsApp Focus Walker {mod.ADDON_VERSION} Store build diagnostic dump", txt)
 				self.assertIn("Windows:", txt)
-				self.assertIn("Window title: WhatsApp", txt)
 				self.assertIn("Window appModule.appName: whatsapp.root", txt)
 				self.assertIn("Focus appModule.appName: whatsapp.root", txt)
 				self.assertIn("Process name:", txt)
@@ -3219,9 +3250,6 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 				self.assertIn("== Full window subtree ==", txt)
 				self.assertIn("path=0/0", txt)
 				self.assertIn("class='WebView2'", txt)
-				self.assertIn("children=", txt)
-				self.assertNotIn("N" * 130, txt)
-				self.assertNotIn("D" * 130, txt)
 				self.assertIn("== Scan results ==", txt)
 				self.assertIn("SCAN_MAX_DEPTH=10", txt)
 				self.assertIn("SCAN_NODE_CAP=300", txt)
@@ -3235,12 +3263,15 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 				self.assertIn("no matching label", txt)
 				self.assertIn("== Rects ==", txt)
 				self.assertIn("usable_rects=0", txt)
-				self.assertNotIn("B2C4-D6E8", txt)
-				self.assertNotIn("B2C4D6E8", txt)
-				self.assertIn("[REDACTED-CODE]", txt)
-				# Spoken summary includes both paths + summary counts
+				# Spoken summary includes both paths, safe-to-share message, and summary counts
 				self.assertTrue(any(
-					main_path in m and store_path in m and "nodes" in m and "deepest depth" in m and "list nodes" in m
+					main_path in m
+					and store_path in m
+					and "no message text" in m
+					and "safe to share" in m
+					and "nodes" in m
+					and "deepest depth" in m
+					and "list nodes" in m
 					for m in state["messages"]
 				))
 			finally:
@@ -3249,6 +3280,64 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 						os.environ[k] = v
 					else:
 						os.environ.pop(k, None)
+
+	def test_pass_through_in_editable_fields_calls_next_handler_not_send(self):
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		compose = fg.add_child(FakeObj(FakeRole.EDITABLETEXT, "Type a message", app="whatsapp.root", location=(360, 720, 1180, 790)))
+		compose_span = compose.add_child(FakeObj(FakeRole.STATICTEXT, "Hello", app="whatsapp.root", location=(360, 720, 600, 750)))
+		search = fg.add_child(FakeObj(FakeRole.EDITABLETEXT, "Search or start new chat", app="whatsapp.root", location=(10, 50, 340, 90)))
+		doc_edit = fg.add_child(FakeObj(FakeRole.DOCUMENT, "Draft", app="whatsapp.root", location=(360, 720, 1180, 790)))
+
+		state["fg"] = fg
+		nh_calls = []
+
+		def _fake_next_handler():
+			nh_calls.append(True)
+			return "handled"
+
+		had_nh = "nextHandler" in mod.__dict__
+		old_nh = mod.__dict__.get("nextHandler")
+		mod.__dict__["nextHandler"] = _fake_next_handler
+		try:
+			for target_name, target in (
+				("compose", compose),
+				("compose_span", compose_span),
+				("search", search),
+				("document", doc_edit),
+			):
+				state["focus"] = target
+				for script_name, key_name in (
+					("script_arrowUp", "kb:upArrow"),
+					("script_arrowDown", "kb:downArrow"),
+					("script_arrowLeft", "kb:leftArrow"),
+					("script_arrowRight", "kb:rightArrow"),
+				):
+					nh_calls.clear()
+					g = FakeGesture(key_name)
+					res = getattr(self.plugin, script_name)(g)
+					self.assertEqual(res, "handled", msg=f"{target_name} {script_name}")
+					self.assertEqual(len(nh_calls), 1, msg=f"{target_name} {script_name}")
+					self.assertEqual(g.sent, 0, msg=f"{target_name} {script_name}")
+		finally:
+			if had_nh:
+				mod.__dict__["nextHandler"] = old_nh
+			else:
+				mod.__dict__.pop("nextHandler", None)
+
+	def test_pass_through_falls_back_to_gesture_send_when_no_next_handler(self):
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		compose = fg.add_child(FakeObj(FakeRole.EDITABLETEXT, "Type a message", app="whatsapp.root"))
+		state["fg"] = fg
+		state["focus"] = compose
+		had_nh = "nextHandler" in mod.__dict__
+		old_nh = mod.__dict__.pop("nextHandler", None)
+		try:
+			g = FakeGesture("kb:downArrow")
+			self.plugin.script_arrowDown(g)
+			self.assertEqual(g.sent, 1)
+		finally:
+			if had_nh:
+				mod.__dict__["nextHandler"] = old_nh
 
 
 if __name__ == "__main__":

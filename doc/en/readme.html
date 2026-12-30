@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>WhatsApp Focus Walker 0.9.13 - User Guide</title>
+<title>WhatsApp Focus Walker 0.9.14 - User Guide</title>
 <style>
   body { font-family: sans-serif; max-width: 840px; margin: 24px auto; padding: 0 16px; line-height: 1.6; color: #1a1a1a; }
   h1, h2, h3 { color: #1b5e20; }
@@ -14,7 +14,7 @@
 </style>
 </head>
 <body>
-<h1>WhatsApp Focus Walker 0.9.13 (All-in-One Public Beta)</h1>
+<h1>WhatsApp Focus Walker 0.9.14 (All-in-One Public Beta)</h1>
 <p><strong>WhatsApp Focus Walker</strong> is a safe, fast, all-in-one NVDA add-on for Microsoft Store <strong>WhatsApp Desktop (WebView2)</strong>. It detects the chat list and message list structurally across interface languages and text directions (including Gujarati, Marathi, Hindi, English, and RTL languages such as Arabic), unwraps nested <code>DesktopChildSiteBridge</code>, unnamed <code>Row</code>, and <code>Section</code> containers (including named children carrying sender and timestamp even with unknown role), refreshes the cache in bounded <code>~18 ms</code> slices so keys never block, keeps WhatsApp's native chat-list navigation and Enter key untouched, adds a full NVDA Settings panel, and includes reliable GitHub update checks with spoken outcomes plus the phone-number login pairing code reader.</p>
 
 <div class="note">
@@ -25,7 +25,7 @@
 <ul>
   <li><strong>NVDA:</strong> 2024.1 through 2026.3 (32-bit and 64-bit).</li>
   <li><strong>App:</strong> WhatsApp Desktop from the Microsoft Store (<code>WhatsApp.exe</code> / <code>WhatsApp.Root.exe</code> / WebView2).</li>
-  <li><strong>Install:</strong> Download <code>whatsAppFocusWalker-0.9.13.nvda-addon</code>, press <strong>Enter</strong> (or double-click), confirm installation, and restart NVDA.</li>
+  <li><strong>Install:</strong> Download <code>whatsAppFocusWalker-0.9.14.nvda-addon</code>, press <strong>Enter</strong> (or double-click), confirm installation, and restart NVDA.</li>
   <li><strong>Settings Panel (<em>NVDA Menu &gt; Preferences &gt; Settings &gt; WhatsApp Focus Walker</em>):</strong>
     <ul>
       <li><strong>When WhatsApp opens (also after opening a chat):</strong> <em>Do nothing</em> (default), <em>Focus the message edit box</em>, <em>Open the full chat</em>, or <em>Open the chat at the first unread message</em> (falls back silently to the message box if no unread message is found).</li>
@@ -91,7 +91,7 @@
     <tr><td><code>Ctrl + Shift + S</code></td><td>Select / Unselect message (alias for <code>Shift + Space</code>).</td></tr>
     <tr><td><code>Ctrl + Shift + H</code></td><td>Toggle silencing repetitive WhatsApp usage hints.</td></tr>
     <tr><td><code>Ctrl + F1</code> / <code>Alt + Shift + H</code></td><td>Open built-in Quick Help window.</td></tr>
-    <tr><td><code>F11</code></td><td>Write diagnostic dump to <code>Documents\whatsapp-focus-dump.txt</code> (logs key/scan timings, max slice duration, update check status, cache stats, settings, and auto-redacts live pairing codes) and, in the background, a full-tree Store diagnostic dump to <code>Documents\whatsapp-focus-dump-store.txt</code> (window header, full subtree up to depth 15 / 6000 nodes with paths and rects, scan stats, section/call lookup diagnostics, rect counts, and pairing-code redaction).</td></tr>
+    <tr><td><code>F11</code></td><td>Write structure-only diagnostic dumps to <code>Documents\whatsapp-focus-dump.txt</code> and (in the background) <code>Documents\whatsapp-focus-dump-store.txt</code> (role, window class, depth, child count, whether a usable rect exists, scan/lookup stats, and counts &mdash; never writes names, descriptions, values, message text, or contact names, so both are safe to share).</td></tr>
   </tbody>
 </table>
 
