@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-"""WhatsApp Focus Walker 0.9.12 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.13 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -44,9 +44,12 @@ Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and 
   - Cache lifetime (seconds): default 5 (range 1-120), applied immediately on save.
   - Optional features (ALL default OFF): announce when a chat is closed, call
     shortcuts (Ctrl+Alt+A accept / Ctrl+Alt+D decline with customizable button names),
-    announce total unread chats, read photo album captions, and arrow-only chat filter.
+    announce total unread chats, read photo album captions, arrow-only chat filter,
+    and Store build support (experimental).
 - NVDA Menu > Tools > WhatsApp Focus Walker submenu: launch or force close
   WhatsApp Stable / Beta (with confirmation before closing).
+- F11 writes both whatsapp-focus-dump.txt and a full-tree background diagnostic
+  whatsapp-focus-dump-store.txt to inspect real Microsoft Store build trees.
 
 Zero interference in any other app (Chrome, Edge, Notepad, Explorer, etc.).
 """
@@ -56,6 +59,7 @@ import ctypes
 import ctypes.wintypes as wt
 import json
 import os
+import platform
 import re
 import threading
 import time
@@ -124,7 +128,7 @@ except Exception:  # pragma: no cover
 
 # Translators: Category name shown in NVDA Input Gestures and Settings dialogs.
 CATEGORY = _("WhatsApp Focus Walker")
-ADDON_VERSION = "0.9.12"
+ADDON_VERSION = "0.9.13"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -132,6 +136,19 @@ CACHE_TTL_MAX = 120
 CALL_ACCEPT_DEFAULT = "Accept, Answer"
 CALL_DECLINE_DEFAULT = "Decline, Reject"
 UNREAD_ANNOUNCE_GAP_SEC = 2.0
+STORE_SCAN_MAX_DEPTH = 15
+STORE_SCAN_NODE_CAP = 6000
+STORE_LOOKUP_MAX_DEPTH = 15
+STORE_LOOKUP_NODE_CAP = 3000
+STORE_CONTAINER_ROLES = ("DOCUMENT",)
+STORE_CONTAINER_CLASS_HINTS = (
+	"webview2",
+	"desktopchildsitebridge",
+	"chrome_renderwidgethosthwnd",
+	"chrome_widgetwin",
+)
+LABEL_DESCENDANT_ROLES = ("STATICTEXT", "TEXT", "GRAPHIC", "LINK")
+SECTION_ORDER = ("chats", "status", "communities", "channels", "calls", "meta_ai")
 WHATSAPP_STABLE_PREFIX = "5319275A.WhatsAppDesktop"
 WHATSAPP_STABLE_AUMID = "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"
 WHATSAPP_BETA_PREFIX = "5319275A.51895FA4EA97F"
@@ -169,6 +186,7 @@ _BOOL_SETTINGS = (
 	"announceUnreadCount",
 	"readAlbumCaptions",
 	"chatFilterEnabled",
+	"storeBuildSupport",
 )
 CONF_SPEC = {
 	"onOpenAction": "option('do_nothing', 'focus_edit', 'open_chat', 'first_unread', default='do_nothing')",
@@ -183,6 +201,7 @@ CONF_SPEC = {
 	"readAlbumCaptions": "boolean(default=False)",
 	"chatFilterEnabled": "boolean(default=False)",
 	"chatFilterMode": "option('all', 'private', 'groups', 'channels', 'unread', default='all')",
+	"storeBuildSupport": "boolean(default=False)",
 }
 DEFAULT_SETTINGS = {
 	"onOpenAction": "do_nothing",
@@ -197,6 +216,7 @@ DEFAULT_SETTINGS = {
 	"readAlbumCaptions": False,
 	"chatFilterEnabled": False,
 	"chatFilterMode": "all",
+	"storeBuildSupport": False,
 }
 
 GITHUB_REPO = "patelnitind-ctrl/whatsAppFocusWalker"
@@ -465,7 +485,7 @@ _USAGE_HINT_PATTERNS = (
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
 # Translators: Full Quick Help guide shown in a Browse Mode reading window when pressing Ctrl+F1 or Alt+Shift+H.
-HELP_TEXT = _("""WhatsApp Focus Walker 0.9.12 - Quick Help Guide
+HELP_TEXT = _("""WhatsApp Focus Walker 0.9.13 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -501,6 +521,8 @@ HELP_TEXT = _("""WhatsApp Focus Walker 0.9.12 - Quick Help Guide
   - Announce total unread chats: Off by default. Announces changes in the chat list header's unread count (at most once every 2 seconds).
   - Read album captions: Off by default. Prefixes photo album captions with "Caption:".
   - Chat filter (arrow navigation only): Off by default. When enabled, Down/Up skip non-matching chats (All chats, Private chats only, Groups only, Channels only, Unread only) without changing or hiding anything in WhatsApp's own list. Works alongside Alt+Shift+P.
+  - Store build support (experimental): Off by default. Adds fallback detection for the Microsoft Store WhatsApp Desktop build (deeper WebView2/DesktopChildSiteBridge scan, structural non-LIST containers, descendant label lookup, six-item rail position fallback with spoken notice, tree-order message/chat fallback when rects/text are missing, and a one-time Browse Mode hint telling you F5 switches mode).
+- F11 writes whatsapp-focus-dump.txt and (in the background) a full-tree whatsapp-focus-dump-store.txt next to it for Store build diagnostics.
 - NVDA Menu -> Tools -> WhatsApp Focus Walker submenu:
   - Launch WhatsApp (Stable) / Launch WhatsApp Beta
   - Force close WhatsApp (Stable) / Force close WhatsApp (Beta) (asks for confirmation first)
@@ -1129,6 +1151,255 @@ def find_control_by_words_roles(foreground, words, roles=NAV_CONTROL_ROLES, max_
 	return partial
 
 
+def best_node_label(node, max_depth=3, cap=25):
+	"""Return best label: name, then description, then first named descendant (StaticText/TEXT/GRAPHIC/LINK)."""
+	if node is None:
+		return ""
+	nm = (_name(node) or "").strip()
+	if nm:
+		return nm
+	ds = (_desc(node) or "").strip()
+	if ds:
+		return ds
+	for sub, _depth in iter_descendants(node, max_depth=max_depth, cap=cap):
+		if role_is(sub, *LABEL_DESCENDANT_ROLES):
+			sn = (_name(sub) or "").strip()
+			if sn:
+				return sn
+			sd = (_desc(sub) or "").strip()
+			if sd:
+				return sd
+	return ""
+
+
+def _label_matches_word(label, word):
+	"""Match label case-insensitively, tolerating appended counts/states like 'Chats 12' or 'Chats, 12 unread'.
+
+	Returns 'exact' for exact/prefix match, 'partial' for substring match, or '' if no match.
+	"""
+	low = (label or "").lower().strip()
+	w = (word or "").lower().strip()
+	if not low or not w:
+		return ""
+	if low == w:
+		return "exact"
+	for sep in (" ", ",", "(", ":", "-", "–", "—"):
+		if low.startswith(w + sep):
+			return "exact"
+	if w in low:
+		return "partial"
+	return ""
+
+
+def _node_class_name(node):
+	try:
+		return str(getattr(node, "windowClassName", "") or "")
+	except Exception:
+		return ""
+
+
+def _find_store_scan_root(foreground):
+	"""Locate a deeper WebView2 / DesktopChildSiteBridge / DOCUMENT root inside the window.
+
+	Hypothesis fallback (gated behind storeBuildSupport) for Microsoft Store builds where
+	controls sit deeper inside an embedded web or bridge container.
+	"""
+	if foreground is None:
+		return (None, "none")
+	best = None
+	best_reason = "window"
+	best_depth = -1
+	for node, depth in iter_descendants(foreground, max_depth=6, cap=120):
+		cls = _node_class_name(node).lower()
+		is_doc = role_is(node, *STORE_CONTAINER_ROLES)
+		is_cls = any(h in cls for h in STORE_CONTAINER_CLASS_HINTS)
+		if is_doc or is_cls:
+			kids = _children(node)
+			if kids and depth >= best_depth:
+				best = node
+				best_depth = depth
+				if is_doc:
+					best_reason = f"DOCUMENT(depth={depth})"
+				else:
+					best_reason = f"class={_node_class_name(node)}(depth={depth})"
+	if best is not None:
+		return (best, best_reason)
+	return (foreground, "window")
+
+
+def find_control_lookup_diagnostic(foreground, words, roles=NAV_CONTROL_ROLES, max_depth=10, cap=900):
+	"""Mirror find_control_by_words_roles and explain why no match was found (for F11 Store dump)."""
+	if foreground is None:
+		return (None, "no foreground window")
+	visited = 0
+	role_matches = 0
+	labeled_role_matches = 0
+	partial = None
+	for node, _depth in iter_descendants(foreground, max_depth=max_depth, cap=cap):
+		visited += 1
+		if not role_is(node, *roles):
+			continue
+		role_matches += 1
+		label = (_name(node) + " " + _desc(node)).lower().strip()
+		if not label:
+			continue
+		labeled_role_matches += 1
+		for w in words:
+			if label == w or label.startswith(w + " ") or label.startswith(w + ","):
+				return (node, f"matched exact/prefix {w!r} (visited={visited}, role_matches={role_matches})")
+			if w in label and partial is None:
+				partial = node
+	if partial is not None:
+		return (partial, f"matched partial (visited={visited}, role_matches={role_matches})")
+	if role_matches == 0:
+		return (None, f"no node with a matching role inside cap (visited={visited}/{cap}, max_depth={max_depth})")
+	return (
+		None,
+		f"no matching label (visited={visited}/{cap}, max_depth={max_depth}, role_matches={role_matches}, labeled={labeled_role_matches})",
+	)
+
+
+def find_control_by_words_store(
+	foreground,
+	words,
+	roles=NAV_CONTROL_ROLES,
+	max_depth=STORE_LOOKUP_MAX_DEPTH,
+	cap=STORE_LOOKUP_NODE_CAP,
+):
+	"""Fallback control lookup for Store build using deeper root and best_node_label.
+
+	Used ONLY when storeBuildSupport is enabled and the classic lookup returns None.
+	"""
+	if foreground is None or not words:
+		return None
+	root, _reason = _find_store_scan_root(foreground)
+	roots = [root] if root is not foreground else [foreground]
+	if root is not foreground:
+		roots.append(foreground)
+	for pass_any_role in (False, True):
+		partial = None
+		for search_root in roots:
+			for node, _depth in iter_descendants(search_root, max_depth=max_depth, cap=cap):
+				if not pass_any_role and not role_is(node, *roles):
+					continue
+				if pass_any_role and role_is(node, "DESKTOP", "WINDOW", *EDIT_ROLES, *LIST_ROLES):
+					continue
+				label = best_node_label(node)
+				if not label:
+					continue
+				for w in words:
+					kind = _label_matches_word(label, w)
+					if kind == "exact":
+						return node
+					if kind == "partial" and partial is None:
+						partial = node
+			if partial is not None:
+				return partial
+	return None
+
+
+def _is_six_item_rail(node, kids, fg_rect=None):
+	"""Return True if node looks like WhatsApp's fixed 6-item vertical navigation rail."""
+	if len(kids) != 6:
+		return False
+	if role_is(node, "MENU", "POPUPMENU", "MENUBAR", "COMBOBOX"):
+		return False
+	roles = [role_text(k) for k in kids]
+	if len(set(roles)) != 1:
+		return False
+	# If items carry long chat-preview text or multiple interactive message controls, it is not the rail.
+	for k in kids:
+		lbl = best_node_label(k)
+		if len(lbl) > 45:
+			return False
+		if _has_sender_and_time(_name(k), _desc(k)):
+			return False
+	# If rects are usable, require vertical stacking (non-decreasing y) and narrow rail width if fg_rect exists.
+	rects = [_norm_rect(k, fg_rect) for k in kids]
+	usable = [r for r in rects if r is not None]
+	if len(usable) >= 4:
+		ys = [r[1] for r in usable]
+		if ys != sorted(ys):
+			return False
+	nr = _norm_rect(node, fg_rect)
+	if nr is not None and fg_rect is not None and fg_rect[2] > 0:
+		if nr[2] / fg_rect[2] > 0.35:
+			return False
+	return True
+
+
+def find_section_by_position(foreground, section_key):
+	"""Hypothesis positional fallback for the 6-item vertical navigation rail in the Store build.
+
+	Maps top-to-bottom order to: Chats, Status, Communities, Channels, Calls, Meta AI.
+	Only called when storeBuildSupport is enabled and label matching found nothing.
+	"""
+	if foreground is None or section_key not in SECTION_ORDER:
+		return None
+	idx = SECTION_ORDER.index(section_key)
+	fg_rect = _fg_norm_rect(foreground)
+	root, _reason = _find_store_scan_root(foreground)
+	roots = [root] if root is not foreground else [foreground]
+	if root is not foreground:
+		roots.append(foreground)
+	for search_root in roots:
+		for node, _depth in iter_descendants(search_root, max_depth=STORE_LOOKUP_MAX_DEPTH, cap=STORE_LOOKUP_NODE_CAP):
+			kids = _children(node)
+			if not _is_six_item_rail(node, kids, fg_rect=fg_rect):
+				continue
+			# Order top-to-bottom by rect y when usable, otherwise keep tree order.
+			rects = [_norm_rect(k, fg_rect) for k in kids]
+			if all(r is not None for r in rects):
+				ordered = [k for k, _r in sorted(zip(kids, rects), key=lambda pair: (pair[1][1], pair[1][0]))]
+			else:
+				ordered = list(kids)
+			if 0 <= idx < len(ordered):
+				return ordered[idx]
+	return None
+
+
+def _is_store_fallback_list_candidate(node, kids, fg_rect=None):
+	"""Store-build hypothesis fallback: treat a container as a list candidate when it has
+	>= 2 same-role sibling children carrying a name or description (without widening LIST_ROLES).
+	"""
+	if node is None or not kids or len(kids) < 2:
+		return False
+	if role_is(node, "DESKTOP", "WINDOW", "POPUPMENU", "MENU", "MENUBAR", "COMBOBOX", "TOOLBAR", "TABCONTROL", "EDITABLETEXT"):
+		return False
+	if _is_filter_bar(node, kids, fg_rect=fg_rect):
+		return False
+	if _is_six_item_rail(node, kids, fg_rect=fg_rect):
+		return False
+	sample = kids[:12]
+	roles = [role_text(k) for k in sample]
+	if len(set(roles)) != 1:
+		return False
+	if roles[0] in ("menuitem", "tab", "togglebutton", "radiobutton", "statictext", "text", "graphic"):
+		return False
+	labeled = 0
+	for k in sample:
+		if (_name(k) or "").strip() or (_desc(k) or "").strip():
+			labeled += 1
+			if labeled >= 2:
+				return True
+	return False
+
+
+def _count_non_button_named_descendants(kids):
+	"""Count named descendants that are NOT buttons across sampled rows (Store tree-order fallback)."""
+	total = 0
+	for raw_k in kids[:12]:
+		k = _effective_list_item(raw_k)
+		if k is None:
+			continue
+		for sub, _sd in iter_descendants(k, max_depth=3, cap=30):
+			if role_is(sub, "BUTTON", "TOGGLEBUTTON", "SPLITBUTTON", "MENUBUTTON"):
+				continue
+			if (_name(sub) or "").strip():
+				total += 1
+	return total
+
+
 def iter_descendants(obj, max_depth=4, cap=400):
 	stack = [(c, 1) for c in reversed(_children(obj))]
 	n = 0
@@ -1653,7 +1924,7 @@ def _extract_item_text(k):
 	return fallback_n, fallback_d
 
 
-def _analyze_list_candidate(node, kids, tree_index, depth, fg_rect):
+def _analyze_list_candidate(node, kids, tree_index, depth, fg_rect, include_non_btn_desc=False):
 	"""Compute structural features for one non-filter list container.
 
 	Reads through DesktopChildSiteBridge / unnamed wrapper children so a TABLE of
@@ -1713,6 +1984,7 @@ def _analyze_list_candidate(node, kids, tree_index, depth, fg_rect):
 		"sender_colon_count": sender_colon_count,
 		"row_text_count": row_text_count,
 		"row_role_count": row_role_count,
+		"non_btn_desc_count": _count_non_button_named_descendants(kids) if include_non_btn_desc else 0,
 		"name_hint": _match_list_kind(node),
 		"contains_focus": False,
 		"key": element_key(node),
@@ -1726,11 +1998,19 @@ SCAN_SLICE_BUDGET_MS = 18.0
 SCAN_SLICE_NODE_LIMIT = 24
 
 
-def find_lists(foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, fast_stop=False):
-	"""Find non-empty list containers with bounded UIA traversal (skipping list row subtrees)."""
+def find_lists_with_stats(foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, fast_stop=False):
+	"""Find non-empty list containers and return diagnostic traversal stats for F11 Store dump."""
 	out = []
+	stats = {
+		"lists": out,
+		"visited": 0,
+		"deepest_depth": 0,
+		"list_role_count": 0,
+		"hit_depth": False,
+		"hit_cap": False,
+	}
 	if foreground is None:
-		return out
+		return stats
 	found_msg = False
 	found_chat = False
 	fg_rect = _fg_norm_rect(foreground)
@@ -1739,12 +2019,15 @@ def find_lists(foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, fast_sto
 		for c in reversed(_children(foreground)):
 			stack.append((c, 1))
 	except Exception:
-		return out
+		return stats
 	visited = 0
 	while stack and visited < cap:
 		node, depth = stack.pop()
 		visited += 1
+		if depth > stats["deepest_depth"]:
+			stats["deepest_depth"] = depth
 		if role_is(node, *LIST_ROLES):
+			stats["list_role_count"] += 1
 			kids = _children(node)
 			if kids:
 				out.append((node, kids))
@@ -1763,10 +2046,23 @@ def find_lists(foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, fast_sto
 		if depth + 1 <= max_depth:
 			for c in reversed(_children(node)):
 				stack.append((c, depth + 1))
-	return out
+		else:
+			if _children(node):
+				stats["hit_depth"] = True
+	stats["visited"] = visited
+	if stack and visited >= cap:
+		stats["hit_cap"] = True
+	return stats
 
 
-def _score_list_candidates(foreground, fg_rect, candidates, edit_boxes, headers):
+def find_lists(foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, fast_stop=False):
+	"""Find non-empty list containers with bounded UIA traversal (skipping list row subtrees)."""
+	return find_lists_with_stats(
+		foreground, max_depth=max_depth, cap=cap, fast_stop=fast_stop
+	)["lists"]
+
+
+def _score_list_candidates(foreground, fg_rect, candidates, edit_boxes, headers, store_fallback=False):
 	"""Score structurally collected list candidates and return ((msg_pair, chat_pair), hdr_node)."""
 	empty = ((None, []), (None, []))
 	if not candidates:
@@ -1962,6 +2258,47 @@ def _score_list_candidates(foreground, fg_rect, candidates, edit_boxes, headers)
 			if avail:
 				best_chat = max(avail, key=lambda s: (s["chat_score"], s["cand"]["count"]))["cand"]
 
+	# Store-build hypothesis fallback: when existing rules could not pick the pair
+	# (e.g. missing rects or empty row text), use tree order + non-button named descendants.
+	if store_fallback and (best_msg is None or best_chat is None):
+		if best_msg is None and best_chat is None:
+			if len(candidates) >= 2:
+				best_msg = max(
+					candidates,
+					key=lambda c: (c.get("non_btn_desc_count", 0), c["tree_index"], c["count"]),
+				)
+				others = [c for c in candidates if c is not best_msg]
+				best_chat = max(
+					others,
+					key=lambda c: (
+						_shared_ancestor_depth(best_msg["ancestors"], c["ancestors"]),
+						c["count"],
+						-c["tree_index"],
+					),
+				)
+			elif len(candidates) == 1:
+				only_c = candidates[0]
+				if only_c.get("non_btn_desc_count", 0) >= 1 or (
+					msg_edit is not None and msg_edit["tree_index"] > only_c["tree_index"]
+				):
+					best_msg = only_c
+		elif best_msg is not None and best_chat is None and len(candidates) >= 2:
+			others = [c for c in candidates if c is not best_msg]
+			best_chat = max(
+				others,
+				key=lambda c: (
+					_shared_ancestor_depth(best_msg["ancestors"], c["ancestors"]),
+					c["count"],
+					-c["tree_index"],
+				),
+			)
+		elif best_chat is not None and best_msg is None and len(candidates) >= 2:
+			others = [c for c in candidates if c is not best_chat]
+			best_msg = max(
+				others,
+				key=lambda c: (c.get("non_btn_desc_count", 0), c["tree_index"], c["count"]),
+			)
+
 	msg_pair = (best_msg["node"], best_msg["kids"]) if best_msg is not None else (None, [])
 	chat_pair = (best_chat["node"], best_chat["kids"]) if best_chat is not None else (None, [])
 	hdr_node = best_msg["header_node"] if best_msg is not None else None
@@ -1971,13 +2308,22 @@ def _score_list_candidates(foreground, fg_rect, candidates, edit_boxes, headers)
 class _IncrementalListClassifier:
 	"""Bounded, time-sliced structural UIA list classifier keeping main-thread slices <= ~18 ms."""
 
-	def __init__(self, foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, focus=None):
+	def __init__(
+		self,
+		foreground,
+		max_depth=SCAN_MAX_DEPTH,
+		cap=SCAN_NODE_CAP,
+		focus=None,
+		store_fallback=False,
+	):
 		self.fg = foreground
 		self.max_depth = max_depth
 		self.cap = cap
 		self.focus = focus
+		self.store_fallback = bool(store_fallback)
 		self.fg_rect = _fg_norm_rect(foreground) if foreground is not None else None
 		self.candidates = []
+		self._raw_store_candidates = []
 		self.seen_keys = set()
 		self.edit_boxes = []
 		self.headers = []
@@ -1988,6 +2334,12 @@ class _IncrementalListClassifier:
 		self.result = (((None, []), (None, [])), None)
 		self.total_scan_ms = 0.0
 		self.max_slice_ms = 0.0
+		self._store_root = None
+		self._tried_store_root = False
+		if self.store_fallback and foreground is not None:
+			sroot, _sreason = _find_store_scan_root(foreground)
+			if sroot is not None and sroot is not foreground:
+				self._store_root = sroot
 		if not self.done:
 			try:
 				for c in reversed(_children(foreground)):
@@ -1998,6 +2350,30 @@ class _IncrementalListClassifier:
 				self.done = True
 
 	def _finalize(self):
+		# If classic scan found no LIST_ROLES and storeBuildSupport is ON,
+		# retry once from the deeper WebView2 / DesktopChildSiteBridge / DOCUMENT root.
+		if (
+			self.store_fallback
+			and not self.candidates
+			and self._store_root is not None
+			and not self._tried_store_root
+		):
+			self._tried_store_root = True
+			try:
+				new_stack = [(c, 1) for c in reversed(_children(self._store_root))]
+			except Exception:
+				new_stack = []
+			if new_stack:
+				self.stack = new_stack
+				self.max_depth = STORE_SCAN_MAX_DEPTH
+				self.cap = STORE_SCAN_NODE_CAP
+				self.visited = 0
+				self.tree_index = 0
+				self.edit_boxes = []
+				self.headers = []
+				self._raw_store_candidates = []
+				return False
+
 		focus = self.focus
 		if focus is None:
 			try:
@@ -2016,14 +2392,65 @@ class _IncrementalListClassifier:
 				if matched is None:
 					kids = _children(owned)
 					if kids and not _is_filter_bar(owned, kids, fg_rect=self.fg_rect):
-						matched = _analyze_list_candidate(owned, kids, self.tree_index + 1, 0, self.fg_rect)
+						matched = _analyze_list_candidate(
+							owned,
+							kids,
+							self.tree_index + 1,
+							0,
+							self.fg_rect,
+							include_non_btn_desc=self.store_fallback,
+						)
 						self.candidates.append(matched)
 				if matched is not None:
 					matched["contains_focus"] = True
+
+		score_cands = self.candidates
+		if self.store_fallback and not score_cands and self._raw_store_candidates:
+			# Prefer deeper / non-wrapper fallback candidates that do not enclose another candidate.
+			built = []
+			for raw_node, raw_kids, raw_idx, raw_depth in self._raw_store_candidates:
+				built.append(
+					_analyze_list_candidate(
+						raw_node,
+						raw_kids,
+						raw_idx,
+						raw_depth,
+						self.fg_rect,
+						include_non_btn_desc=True,
+					)
+				)
+			if len(built) >= 2:
+				cand_nodes = {id(c["node"]) for c in built}
+				# Drop outer layout wrappers whose immediate children contain another candidate.
+				non_wrappers = []
+				for c in built:
+					wraps_other = False
+					for k in c["kids"][:10]:
+						if id(k) in cand_nodes:
+							wraps_other = True
+							break
+						for sub in _children(k)[:6]:
+							if id(sub) in cand_nodes:
+								wraps_other = True
+								break
+						if wraps_other:
+							break
+					if not wraps_other:
+						non_wrappers.append(c)
+				if non_wrappers:
+					built = non_wrappers
+			score_cands = built
+
 		self.result = _score_list_candidates(
-			self.fg, self.fg_rect, self.candidates, self.edit_boxes, self.headers
+			self.fg,
+			self.fg_rect,
+			score_cands,
+			self.edit_boxes,
+			self.headers,
+			store_fallback=self.store_fallback,
 		)
 		self.done = True
+		return True
 
 	def step(self, slice_budget_ms=SCAN_SLICE_BUDGET_MS, slice_node_limit=SCAN_SLICE_NODE_LIMIT):
 		if self.done:
@@ -2036,12 +2463,20 @@ class _IncrementalListClassifier:
 			nodes_in_slice += 1
 			self.tree_index += 1
 			skip_children = False
+			kids = None
 			if role_is(node, *LIST_ROLES):
 				kids = _children(node)
 				if not kids:
 					skip_children = True
 				elif not _is_filter_bar(node, kids, fg_rect=self.fg_rect):
-					cand = _analyze_list_candidate(node, kids, self.tree_index, depth, self.fg_rect)
+					cand = _analyze_list_candidate(
+						node,
+						kids,
+						self.tree_index,
+						depth,
+						self.fg_rect,
+						include_non_btn_desc=self.store_fallback,
+					)
 					self.candidates.append(cand)
 					if cand["key"] is not None:
 						self.seen_keys.add(cand["key"])
@@ -2049,12 +2484,17 @@ class _IncrementalListClassifier:
 					if not any(role_is(k, *LIST_ROLES) for k in kids[:3]):
 						skip_children = True
 			elif role_is(node, "EDITABLETEXT"):
+				if self.store_fallback:
+					edit_lbl = best_node_label(node)
+					hint = any(_label_matches_word(edit_lbl, w) for w in MESSAGE_FIELD_WORDS)
+				else:
+					hint = name_matches(node, MESSAGE_FIELD_WORDS)
 				self.edit_boxes.append({
 					"node": node,
 					"rect": _norm_rect(node, self.fg_rect),
 					"tree_index": self.tree_index,
 					"ancestors": _ancestor_chain(node),
-					"name_hint": name_matches(node, MESSAGE_FIELD_WORDS),
+					"name_hint": hint,
 				})
 			elif _is_header_like(node, fg_rect=self.fg_rect):
 				self.headers.append({
@@ -2063,12 +2503,18 @@ class _IncrementalListClassifier:
 					"tree_index": self.tree_index,
 					"ancestors": _ancestor_chain(node),
 				})
+			elif self.store_fallback and not self.candidates:
+				kids = _children(node)
+				if _is_store_fallback_list_candidate(node, kids, fg_rect=self.fg_rect):
+					self._raw_store_candidates.append((node, kids, self.tree_index, depth))
 			if not skip_children and depth + 1 <= self.max_depth:
-				for c in reversed(_children(node)):
+				if kids is None:
+					kids = _children(node)
+				for c in reversed(kids):
 					self.stack.append((c, depth + 1))
 			if not self.stack or self.visited >= self.cap:
-				self._finalize()
-				break
+				if self._finalize():
+					break
 			elapsed_ms = (time.perf_counter() - t0) * 1000.0
 			if (slice_budget_ms > 0 and elapsed_ms >= slice_budget_ms) or (
 				slice_node_limit > 0 and nodes_in_slice >= slice_node_limit
@@ -2078,7 +2524,12 @@ class _IncrementalListClassifier:
 					self.max_slice_ms = elapsed_ms
 				return False, elapsed_ms
 		if not self.done:
-			self._finalize()
+			if not self._finalize():
+				elapsed_ms = (time.perf_counter() - t0) * 1000.0
+				self.total_scan_ms += elapsed_ms
+				if elapsed_ms > self.max_slice_ms:
+					self.max_slice_ms = elapsed_ms
+				return False, elapsed_ms
 		elapsed_ms = (time.perf_counter() - t0) * 1000.0
 		self.total_scan_ms += elapsed_ms
 		if elapsed_ms > self.max_slice_ms:
@@ -2091,22 +2542,36 @@ class _IncrementalListClassifier:
 		return self.result
 
 
-def _classify_lists_with_meta(foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, focus=None):
+def _classify_lists_with_meta(
+	foreground,
+	max_depth=SCAN_MAX_DEPTH,
+	cap=SCAN_NODE_CAP,
+	focus=None,
+	store_fallback=False,
+):
 	"""Return (((msg_node, msg_kids), (chat_node, chat_kids)), header_node)."""
 	if foreground is None:
 		return ((None, []), (None, [])), None
-	scanner = _IncrementalListClassifier(foreground, max_depth=max_depth, cap=cap, focus=focus)
+	scanner = _IncrementalListClassifier(
+		foreground, max_depth=max_depth, cap=cap, focus=focus, store_fallback=store_fallback
+	)
 	return scanner.run_all()
 
 
-def classify_lists(foreground, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, focus=None):
+def classify_lists(
+	foreground,
+	max_depth=SCAN_MAX_DEPTH,
+	cap=SCAN_NODE_CAP,
+	focus=None,
+	store_fallback=False,
+):
 	"""Return ((message_list, message_items), (chat_list, chat_items)).
 
 	Uses language- and direction-independent structural detection; see
 	_score_list_candidates for details.
 	"""
 	result, _hdr = _classify_lists_with_meta(
-		foreground, max_depth=max_depth, cap=cap, focus=focus
+		foreground, max_depth=max_depth, cap=cap, focus=focus, store_fallback=store_fallback
 	)
 	return result
 
@@ -2343,7 +2808,7 @@ def find_first_unread_message(kids):
 	return kids[-1], False
 
 
-def find_editable(foreground):
+def find_editable(foreground, store_fallback=False):
 	fallback = None
 	for node, _depth in iter_descendants(foreground, max_depth=12, cap=1200):
 		if not role_is(node, "EDITABLETEXT"):
@@ -2352,6 +2817,23 @@ def find_editable(foreground):
 			return node
 		if fallback is None:
 			fallback = node
+	if fallback is not None or not store_fallback:
+		return fallback
+	root, _reason = _find_store_scan_root(foreground)
+	roots = [root] if root is not foreground else [foreground]
+	if root is not foreground:
+		roots.append(foreground)
+	for search_root in roots:
+		for node, _depth in iter_descendants(
+			search_root, max_depth=STORE_LOOKUP_MAX_DEPTH, cap=STORE_LOOKUP_NODE_CAP
+		):
+			if not role_is(node, "EDITABLETEXT"):
+				continue
+			lbl = best_node_label(node)
+			if any(_label_matches_word(lbl, w) for w in MESSAGE_FIELD_WORDS):
+				return node
+			if fallback is None:
+				fallback = node
 	return fallback
 
 
@@ -3338,6 +3820,10 @@ def _build_settings_panel_class():
 					wx.Choice,
 					choices=filter_choices,
 				)
+				self._storeBuildCheck = helper.addItem(
+					# Translators: Checkbox label to enable experimental fallback detection for the Microsoft Store WhatsApp Desktop build.
+					wx.CheckBox(self, label=_("Store build support (experimental)"))
+				)
 			else:
 				lbl = wx.StaticText(
 					self,
@@ -3395,6 +3881,10 @@ def _build_settings_panel_class():
 				filter_lbl = wx.StaticText(self, label=_("Chat filter &mode:"))
 				filter_choices = [label for _val, label in CHAT_FILTER_CHOICES]
 				self._chatFilterModeChoice = wx.Choice(self, choices=filter_choices)
+				self._storeBuildCheck = wx.CheckBox(
+					# Translators: Checkbox label to enable experimental fallback detection for the Microsoft Store WhatsApp Desktop build.
+					self, label=_("Store build support (experimental)")
+				)
 				settingsSizer.Add(lbl, 0, wx.ALL, 4)
 				settingsSizer.Add(self._openActionChoice, 0, wx.EXPAND | wx.ALL, 4)
 				settingsSizer.Add(self._autoUpdateCheck, 0, wx.ALL, 4)
@@ -3414,6 +3904,7 @@ def _build_settings_panel_class():
 				settingsSizer.Add(self._chatFilterCheck, 0, wx.ALL, 4)
 				settingsSizer.Add(filter_lbl, 0, wx.ALL, 4)
 				settingsSizer.Add(self._chatFilterModeChoice, 0, wx.EXPAND | wx.ALL, 4)
+				settingsSizer.Add(self._storeBuildCheck, 0, wx.ALL, 4)
 
 			cur_action = get_setting("onOpenAction")
 			idx = 0
@@ -3439,6 +3930,7 @@ def _build_settings_panel_class():
 					fidx = i
 					break
 			self._chatFilterModeChoice.SetSelection(fidx)
+			self._storeBuildCheck.SetValue(bool(get_setting("storeBuildSupport")))
 			self._checkNowBtn.Bind(wx.EVT_BUTTON, self._onCheckForUpdates)
 
 		def _onCheckForUpdates(self, evt=None):
@@ -3481,6 +3973,9 @@ def _build_settings_panel_class():
 			new_filter_mode = CHAT_FILTER_CHOICES[fsel][0] if 0 <= fsel < len(CHAT_FILTER_CHOICES) else "all"
 			set_setting("chatFilterEnabled", new_filter_on)
 			set_setting("chatFilterMode", new_filter_mode)
+			prev_store_on = bool(get_setting("storeBuildSupport"))
+			new_store_on = bool(self._storeBuildCheck.GetValue())
+			set_setting("storeBuildSupport", new_store_on)
 			plugin = _active_plugin
 			if plugin is not None:
 				plugin.apply_cache_ttl(ttl)
@@ -3488,6 +3983,8 @@ def _build_settings_panel_class():
 					plugin._last_unread_count = None
 				if (new_filter_on != prev_filter_on) or (new_filter_mode != prev_filter_mode):
 					plugin.apply_chat_filter(new_filter_on, new_filter_mode)
+				if new_store_on != prev_store_on:
+					plugin.apply_store_build_support(new_store_on)
 
 	return WhatsAppFocusWalkerSettingsPanel
 
@@ -3562,6 +4059,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._update_dialog_open = False
 		self._last_unread_count = None
 		self._last_unread_announce_ts = 0.0
+		self._browse_mode_hint_given = False
+		self._store_dump_thread = None
 		self._install_tools_menu()
 		self._install_settings_panel()
 		if wx is not None:
@@ -3929,6 +4428,26 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._invalidate_cache()
 		return ttl
 
+	def apply_store_build_support(self, enabled=None):
+		"""Invalidate cached lists immediately when Store build support is toggled."""
+		self._browse_mode_hint_given = False
+		self._invalidate_cache()
+		return bool(get_setting("storeBuildSupport") if enabled is None else enabled)
+
+	def _maybe_announce_browse_mode_hint(self):
+		"""Speak a one-time hint when Store build support is ON and Browse Mode blocks a shortcut."""
+		if not bool(get_setting("storeBuildSupport")):
+			return False
+		if not gesture_is_browse_mode():
+			self._browse_mode_hint_given = False
+			return False
+		if self._browse_mode_hint_given:
+			return False
+		self._browse_mode_hint_given = True
+		# Translators: One-time hint spoken when Store build support is on and a shortcut fails while Browse Mode is active.
+		speak_now(_("Browse Mode is active in WhatsApp. Press F5 to switch mode."))
+		return True
+
 	def _schedule_lists_refresh(self, fg, win_key):
 		"""Queue at most one time-sliced deferred list scan per window via core.callLater."""
 		if self._terminated or win_key is None or win_key in self._refresh_pending:
@@ -3973,7 +4492,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		"""Run _classify_lists_with_meta and atomically swap the complete entry in."""
 		self._cache_misses += 1
 		t0 = time.perf_counter()
-		result, header_node = _classify_lists_with_meta(fg)
+		result, header_node = _classify_lists_with_meta(
+			fg, store_fallback=bool(get_setting("storeBuildSupport"))
+		)
 		elapsed_ms = (time.perf_counter() - t0) * 1000.0
 		return self._finalize_lists_scan(
 			fg, win_key, result, header_node, elapsed_ms, max_slice_ms=elapsed_ms
@@ -4007,7 +4528,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			except Exception:
 				focus = None
 			scanner = _IncrementalListClassifier(
-				target_fg, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP, focus=focus
+				target_fg,
+				max_depth=SCAN_MAX_DEPTH,
+				cap=SCAN_NODE_CAP,
+				focus=focus,
+				store_fallback=bool(get_setting("storeBuildSupport")),
 			)
 		done, _slice_ms = scanner.step(
 			slice_budget_ms=slice_budget_ms,
@@ -4525,7 +5050,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# Translators: Announcement prefix when moving backward to the previous message.
 		return self._start_from(prev, at_end=True, prefix=_("Previous message"))
 
-	def _go_to_chat_list(self, fg, announce_prefix=None):
+	def _go_to_chat_list(self, fg, announce_prefix=None, silent_if_missing=False):
 		if announce_prefix is None:
 			# Translators: Announcement prefix when moving focus back to the chat list.
 			announce_prefix = _("Chat list")
@@ -4533,8 +5058,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		_msg, chat = self._lists(fg)
 		chat_node, chat_kids = chat
 		if chat_node is None or not chat_kids:
-			# Translators: Spoken when the chat list cannot be found.
-			speak_now(_("Chat list not found."))
+			if not silent_if_missing:
+				# Translators: Spoken when the chat list cannot be found.
+				speak_now(_("Chat list not found."))
+				self._maybe_announce_browse_mode_hint()
 			return False
 		try:
 			focus = api.getFocusObject()
@@ -4566,6 +5093,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if not kids:
 			# Translators: Spoken when trying to enter messages with no chat open.
 			speak_now(_("Open a chat with Enter first."))
+			self._maybe_announce_browse_mode_hint()
 			return False
 		if prefer_unread:
 			return self._focus_unread_or_latest(kids, msg_list_node=msg_node)
@@ -4573,11 +5101,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		return self._start_from(kids[-1], at_end=False, prefix=_("Message"), msg_list_node=msg_node)
 
 	def _focus_message_field(self, fg, silent=False):
-		field = find_editable(fg)
+		field = find_editable(fg, store_fallback=bool(get_setting("storeBuildSupport")))
 		if field is None:
 			if not silent:
 				# Translators: Spoken when the message input edit box cannot be found.
 				speak_now(_("Message input box not found."))
+				self._maybe_announce_browse_mode_hint()
 			return False
 		try:
 			field.setFocus()
@@ -5961,9 +6490,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _focus_call_control(self, fg, words, label):
 		btn = find_control_by_words_roles(fg, words, roles=("BUTTON", "TOGGLEBUTTON", "MENUBUTTON"))
+		if btn is None and bool(get_setting("storeBuildSupport")):
+			btn = find_control_by_words_store(fg, words, roles=("BUTTON", "TOGGLEBUTTON", "MENUBUTTON"))
 		if btn is None:
 			# Translators: Spoken when the voice or video call button cannot be found.
 			self._say(_("{label} button not found. Open a chat first.").format(label=label))
+			self._maybe_announce_browse_mode_hint()
 			return
 		self._internal_focus = True
 		try:
@@ -5976,15 +6508,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._say(_("{label} button focused. Press Enter to start the call.").format(label=label))
 
 	def _open_section(self, fg, section_key, label):
+		store_on = bool(get_setting("storeBuildSupport"))
 		if section_key == "chats":
 			# Translators: Announcement prefix for the Chats section.
-			if self._go_to_chat_list(fg, announce_prefix=_("Chats")):
+			if self._go_to_chat_list(fg, announce_prefix=_("Chats"), silent_if_missing=store_on):
 				return
 		words = SECTION_WORDS.get(section_key, ())
 		btn = find_control_by_words_roles(fg, words, roles=NAV_CONTROL_ROLES)
+		used_position = False
+		if btn is None and store_on:
+			btn = find_control_by_words_store(fg, words, roles=NAV_CONTROL_ROLES)
+			if btn is None:
+				btn = find_section_by_position(fg, section_key)
+				if btn is not None:
+					used_position = True
 		if btn is None:
 			# Translators: Spoken when a WhatsApp navigation section button cannot be found.
 			self._say(_("{label} section not found.").format(label=label))
+			self._maybe_announce_browse_mode_hint()
 			return
 		self._internal_focus = True
 		try:
@@ -5997,11 +6538,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			btn.doAction()
 			self._invalidate_cache()
 			self._reset()
-			# Translators: Spoken after opening a WhatsApp section such as Status or Calls.
-			self._say(_("Opened {label}.").format(label=label))
+			if used_position:
+				# Translators: Spoken after opening a WhatsApp section guessed by its position in the 6-item rail.
+				self._say(_("Opened {label} by position.").format(label=label))
+			else:
+				# Translators: Spoken after opening a WhatsApp section such as Status or Calls.
+				self._say(_("Opened {label}.").format(label=label))
 		except Exception:
-			# Translators: Spoken when a WhatsApp section button was focused but could not be opened automatically.
-			self._say(_("Focused {label}. Press Enter.").format(label=label))
+			if used_position:
+				# Translators: Spoken when a position-guessed section button was focused but could not be opened automatically.
+				self._say(_("Focused {label} by position. Press Enter.").format(label=label))
+			else:
+				# Translators: Spoken when a WhatsApp section button was focused but could not be opened automatically.
+				self._say(_("Focused {label}. Press Enter.").format(label=label))
 
 	@script(
 		# Translators: Description shown in NVDA's Input Gestures dialog.
@@ -6122,9 +6671,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		else:
 			words = _parse_word_list(get_setting("callDeclineWords"), CALL_DECLINE_DEFAULT)
 		btn = find_control_by_words_roles(fg, words, roles=("BUTTON", "TOGGLEBUTTON"))
+		if btn is None and bool(get_setting("storeBuildSupport")):
+			btn = find_control_by_words_store(fg, words, roles=("BUTTON", "TOGGLEBUTTON"))
 		if btn is None:
 			# Translators: Spoken when no incoming call accept or decline button is found.
 			speak_now(_("No incoming call found."))
+			self._maybe_announce_browse_mode_hint()
 			return False
 		self._internal_focus = True
 		try:
@@ -6283,6 +6835,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if not kids:
 			# Translators: Spoken when jumping to unread messages with no chat open.
 			self._say(_("No messages found. Open a chat first."))
+			self._maybe_announce_browse_mode_hint()
 			return
 		target, is_unread = find_first_unread_message(kids)
 		if not is_unread or target is None:
@@ -6305,10 +6858,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if chat_node is None or not chat_kids:
 			# Translators: Spoken when the chat list cannot be found.
 			self._say(_("Chat list not found."))
+			self._maybe_announce_browse_mode_hint()
 			return
+		store_on = bool(get_setting("storeBuildSupport"))
 		unread_items = []
 		for item in chat_kids:
 			combined = (_name(item) + " " + _desc(item)).lower()
+			if store_on and not combined.strip():
+				combined = best_node_label(item).lower()
 			if any(w in combined for w in UNREAD_WORDS):
 				unread_items.append(item)
 		if not unread_items:
@@ -6900,13 +7457,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		lines.append(f"WhatsApp Focus Walker {ADDON_VERSION} diagnostic dump")
 		lines.append("NVDA: %s" % (getattr(buildVersion, "version", "unknown") if buildVersion else "unknown"))
 		lines.append("Time: %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
-		lines.append("Browse Mode active: %s" % gesture_is_browse_mode())
+		browse_active = gesture_is_browse_mode()
+		lines.append("Browse Mode active: %s" % browse_active)
 		lines.append("Phone filter active: %s" % self._filter_phones)
-		lines.append("Settings: onOpenAction=%s autoCheckUpdates=%s showAllChats=%s cacheTtlSeconds=%d" % (
+		lines.append("Settings: onOpenAction=%s autoCheckUpdates=%s showAllChats=%s cacheTtlSeconds=%d storeBuildSupport=%s" % (
 			get_setting("onOpenAction"),
 			get_setting("autoCheckUpdates"),
 			get_setting("showAllChats"),
 			int(round(self.CACHE_TTL)),
+			bool(get_setting("storeBuildSupport")),
 		))
 		lines.append("List cache: hits=%d misses=%d last_scan_ms=%.2f max_slice_ms=%.2f" % (
 			self._cache_hits,
@@ -6968,12 +7527,286 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			dump_text = dump_text.replace(link_code, "[REDACTED-CODE]")
 			dump_text = dump_text.replace(link_code.replace("-", ""), "[REDACTED-CODE]")
 		path = self._write_dump(dump_text)
-		if path:
-			# Translators: Spoken after writing the diagnostic dump file.
-			speak_now(_("Diagnostic dump saved to: {path}").format(path=path))
-		else:
+		if not path:
 			# Translators: Spoken when writing the diagnostic dump file fails.
 			speak_now(_("Could not write the diagnostic dump."))
+			return
+		# Snapshot all settings on the main thread, then build and write the fuller
+		# Store-build diagnostic dump in a background thread so F11 never freezes NVDA.
+		settings_snapshot = {k: get_setting(k) for k in DEFAULT_SETTINGS}
+		header_snapshot = {
+			"addon_version": ADDON_VERSION,
+			"nvda_version": getattr(buildVersion, "version", "unknown") if buildVersion else "unknown",
+			"windows_version": self._windows_version_text(),
+			"time": time.strftime("%Y-%m-%d %H:%M:%S"),
+			"browse_mode": browse_active,
+			"settings": settings_snapshot,
+			"window_title": _name(fg) if fg is not None else "",
+			"window_app": _app_name(fg),
+			"focus_app": _app_name(focus),
+			"process_name": self._process_name(fg or focus),
+		}
+		target_dir = os.path.dirname(path)
+		t = threading.Thread(
+			target=self._write_store_dump_worker,
+			args=(fg, focus, link_code, path, target_dir, header_snapshot),
+			daemon=True,
+		)
+		self._store_dump_thread = t
+		t.start()
+
+	def _windows_version_text(self):
+		try:
+			return platform.platform()
+		except Exception:
+			return "unknown"
+
+	def _process_name(self, obj):
+		if obj is None:
+			return ""
+		try:
+			pn = getattr(obj, "processName", None)
+			if pn:
+				return str(pn)
+		except Exception:
+			pass
+		try:
+			am = getattr(obj, "appModule", None)
+			if am is not None:
+				for attr in ("processName", "appName"):
+					val = getattr(am, attr, None)
+					if val:
+						return str(val)
+		except Exception:
+			pass
+		return ""
+
+	def _describe_store_node(self, obj, depth, path_str, fg_rect, kids_count):
+		if obj is None:
+			return f"depth={depth} path={path_str} None"
+		cls = _node_class_name(obj)
+		r = _norm_rect(obj, fg_rect)
+		rect_txt = "None" if r is None else "(%.0f,%.0f,%.0f,%.0f)" % r
+		nm = _name(obj)[:120]
+		ds = _desc(obj)[:120]
+		val = _value(obj)[:80]
+		return (
+			"depth=%d path=%s role=%s name=%r desc=%r value=%r class=%r app=%r rect=%s children=%d"
+			% (depth, path_str, role_text(obj), nm, ds, val, cls, _app_name(obj), rect_txt, kids_count)
+		)
+
+	def _build_store_dump_text(
+		self,
+		fg,
+		focus,
+		link_code="",
+		header_snapshot=None,
+		max_depth=STORE_SCAN_MAX_DEPTH,
+		cap=STORE_SCAN_NODE_CAP,
+	):
+		"""Build the full-window diagnostic text and stats for whatsapp-focus-dump-store.txt."""
+		if header_snapshot is None:
+			header_snapshot = {
+				"addon_version": ADDON_VERSION,
+				"nvda_version": getattr(buildVersion, "version", "unknown") if buildVersion else "unknown",
+				"windows_version": self._windows_version_text(),
+				"time": time.strftime("%Y-%m-%d %H:%M:%S"),
+				"browse_mode": gesture_is_browse_mode(),
+				"settings": {k: get_setting(k) for k in DEFAULT_SETTINGS},
+				"window_title": _name(fg) if fg is not None else "",
+				"window_app": _app_name(fg),
+				"focus_app": _app_name(focus),
+				"process_name": self._process_name(fg or focus),
+			}
+		lines = []
+		lines.append(f"WhatsApp Focus Walker {header_snapshot['addon_version']} Store build diagnostic dump")
+		lines.append(f"NVDA: {header_snapshot['nvda_version']}")
+		lines.append(f"Windows: {header_snapshot['windows_version']}")
+		lines.append(f"Time: {header_snapshot['time']}")
+		lines.append(f"Window title: {header_snapshot['window_title'] or '(none)'}")
+		lines.append(f"Window appModule.appName: {header_snapshot['window_app'] or '(none)'}")
+		lines.append(f"Focus appModule.appName: {header_snapshot['focus_app'] or '(none)'}")
+		lines.append(f"Process name: {header_snapshot['process_name'] or '(none)'}")
+		lines.append(f"Browse Mode active: {header_snapshot['browse_mode']}")
+		settings_items = ", ".join(
+			f"{k}={v}" for k, v in sorted(header_snapshot["settings"].items())
+		)
+		lines.append(f"Settings: {settings_items}")
+		lines.append(f"Dump limits: max_depth={max_depth} node_cap={cap}")
+		lines.append("")
+
+		fg_rect = _fg_norm_rect(fg) if fg is not None else None
+		nodes_visited = 0
+		deepest_depth = 0
+		hit_depth = False
+		hit_cap = False
+		usable_rects = 0
+		none_rects = 0
+		list_role_count = 0
+
+		lines.append("== Full window subtree ==")
+		if fg is None:
+			lines.append("Foreground window is not WhatsApp Desktop.")
+		else:
+			stack = [(fg, 0, "0")]
+			while stack and nodes_visited < cap:
+				node, depth, path_str = stack.pop()
+				nodes_visited += 1
+				if depth > deepest_depth:
+					deepest_depth = depth
+				if role_is(node, *LIST_ROLES):
+					list_role_count += 1
+				if _norm_rect(node, fg_rect) is not None:
+					usable_rects += 1
+				else:
+					none_rects += 1
+				kids = _children(node)
+				lines.append(self._describe_store_node(node, depth, path_str, fg_rect, len(kids)))
+				if kids:
+					if depth + 1 <= max_depth:
+						for idx in range(len(kids) - 1, -1, -1):
+							stack.append((kids[idx], depth + 1, f"{path_str}/{idx}"))
+					else:
+						hit_depth = True
+			if stack and nodes_visited >= cap:
+				hit_cap = True
+		lines.append("")
+
+		lines.append("== Scan results ==")
+		if fg is None:
+			lines.append("No WhatsApp foreground window.")
+		else:
+			scan_stats = find_lists_with_stats(fg, max_depth=SCAN_MAX_DEPTH, cap=SCAN_NODE_CAP)
+			lines.append(
+				"find_lists limits: SCAN_MAX_DEPTH=%d SCAN_NODE_CAP=%d"
+				% (SCAN_MAX_DEPTH, SCAN_NODE_CAP)
+			)
+			lines.append(
+				"find_lists stats: visited=%d deepest_depth=%d list_role_nodes=%d hit_depth=%s hit_cap=%s"
+				% (
+					scan_stats["visited"],
+					scan_stats["deepest_depth"],
+					scan_stats["list_role_count"],
+					scan_stats["hit_depth"],
+					scan_stats["hit_cap"],
+				)
+			)
+			sroot, sreason = _find_store_scan_root(fg)
+			lines.append(
+				"Store fallback scan root: %s (role=%s class=%r); STORE_SCAN_MAX_DEPTH=%d STORE_SCAN_NODE_CAP=%d"
+				% (
+					sreason,
+					role_text(sroot) if sroot is not None else "None",
+					_node_class_name(sroot) if sroot is not None else "",
+					STORE_SCAN_MAX_DEPTH,
+					STORE_SCAN_NODE_CAP,
+				)
+			)
+			if scan_stats["lists"]:
+				for node, kids in scan_stats["lists"]:
+					r = _norm_rect(node, fg_rect)
+					rtxt = "None" if r is None else "(%.0f,%.0f,%.0f,%.0f)" % r
+					lines.append(
+						"  - role=%s name=%r children=%d rect=%s"
+						% (role_text(node), _name(node)[:120], len(kids), rtxt)
+					)
+			else:
+				lines.append("  (find_lists returned 0 lists)")
+		lines.append("")
+
+		lines.append("== Lookups ==")
+		if fg is None:
+			lines.append("No WhatsApp foreground window.")
+		else:
+			lookup_specs = []
+			for sk in SECTION_ORDER:
+				lookup_specs.append((f"section:{sk}", SECTION_WORDS.get(sk, ()), NAV_CONTROL_ROLES))
+			lookup_specs.append(("voice_call", VOICE_CALL_WORDS, ("BUTTON", "TOGGLEBUTTON", "MENUBUTTON")))
+			lookup_specs.append(("video_call", VIDEO_CALL_WORDS, ("BUTTON", "TOGGLEBUTTON", "MENUBUTTON")))
+			for lkey, lwords, lroles in lookup_specs:
+				cand, reason = find_control_lookup_diagnostic(fg, lwords, roles=lroles)
+				if cand is not None:
+					r = _norm_rect(cand, fg_rect)
+					rtxt = "None" if r is None else "(%.0f,%.0f,%.0f,%.0f)" % r
+					lines.append(
+						"  %s: FOUND role=%s name=%r desc=%r rect=%s (%s)"
+						% (lkey, role_text(cand), _name(cand)[:120], _desc(cand)[:120], rtxt, reason)
+					)
+				else:
+					lines.append(f"  {lkey}: NONE ({reason})")
+		lines.append("")
+
+		lines.append("== Rects ==")
+		lines.append(
+			"usable_rects=%d none_rects=%d total_nodes=%d"
+			% (usable_rects, none_rects, nodes_visited)
+		)
+		lines.append(
+			"Full dump stats: nodes=%d deepest_depth=%d list_role_nodes=%d hit_depth=%s hit_cap=%s"
+			% (nodes_visited, deepest_depth, list_role_count, hit_depth, hit_cap)
+		)
+
+		dump_text = "\n".join(lines)
+		if link_code:
+			dump_text = dump_text.replace(link_code, "[REDACTED-CODE]")
+			dump_text = dump_text.replace(link_code.replace("-", ""), "[REDACTED-CODE]")
+		stats = {
+			"nodes": nodes_visited,
+			"deepest_depth": deepest_depth,
+			"hit_depth": hit_depth,
+			"hit_cap": hit_cap,
+			"list_role_count": list_role_count,
+			"usable_rects": usable_rects,
+			"none_rects": none_rects,
+		}
+		return dump_text, stats
+
+	def _write_store_dump_worker(self, fg, focus, link_code, main_path, target_dir, header_snapshot):
+		store_path = None
+		stats = None
+		try:
+			dump_text, stats = self._build_store_dump_text(
+				fg, focus, link_code=link_code, header_snapshot=header_snapshot
+			)
+			store_path = self._write_named_dump(
+				dump_text, "whatsapp-focus-dump-store.txt", preferred_dir=target_dir
+			)
+		except Exception:
+			store_path = None
+		if store_path and stats is not None:
+			if stats["hit_cap"]:
+				# Translators: Spoken after writing both diagnostic dumps when the Store dump hit its node cap.
+				msg = _(
+					"Diagnostic dump saved to: {path} and {store_path}. "
+					"Store dump summary: {nodes} nodes, deepest depth {depth}, node cap reached, {lists} list nodes."
+				).format(
+					path=main_path,
+					store_path=store_path,
+					nodes=stats["nodes"],
+					depth=stats["deepest_depth"],
+					lists=stats["list_role_count"],
+				)
+			else:
+				# Translators: Spoken after writing both diagnostic dumps when the Store dump finished below the node cap.
+				msg = _(
+					"Diagnostic dump saved to: {path} and {store_path}. "
+					"Store dump summary: {nodes} nodes, deepest depth {depth}, cap not reached, {lists} list nodes."
+				).format(
+					path=main_path,
+					store_path=store_path,
+					nodes=stats["nodes"],
+					depth=stats["deepest_depth"],
+					lists=stats["list_role_count"],
+				)
+		else:
+			# Translators: Spoken when the regular dump succeeded but the extended Store dump could not be written.
+			msg = _("Diagnostic dump saved to: {path}. Could not write the Store diagnostic dump.").format(
+				path=main_path
+			)
+		try:
+			core.callLater(0, speak_now, msg)
+		except Exception:
+			speak_now(msg)
 
 	def _describe(self, obj):
 		if obj is None:
@@ -7000,8 +7833,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			out.extend(self._dump_tree(c, depth + 1, max_depth))
 		return out
 
-	def _write_dump(self, text):
+	def _write_named_dump(self, text, filename, preferred_dir=None):
 		candidates = []
+		if preferred_dir:
+			candidates.append(preferred_dir)
 		try:
 			candidates.append(os.path.join(os.path.expanduser("~"), "Documents"))
 		except Exception:
@@ -7013,7 +7848,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		for folder in candidates:
 			if not folder or not os.path.isdir(folder):
 				continue
-			path = os.path.join(folder, "whatsapp-focus-dump.txt")
+			path = os.path.join(folder, filename)
 			try:
 				with open(path, "w", encoding="utf-8") as f:
 					f.write(text)
@@ -7021,3 +7856,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			except Exception:
 				continue
 		return None
+
+	def _write_dump(self, text):
+		return self._write_named_dump(text, "whatsapp-focus-dump.txt")

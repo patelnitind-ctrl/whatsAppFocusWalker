@@ -2,13 +2,13 @@
 
 **WhatsApp Focus Walker** is a safe, all-in-one NVDA add-on for the Microsoft Store **WhatsApp Desktop (WebView2)** app. Navigate simply like a website using **Arrow keys, Tab, Enter, Space, Escape, and three easy Space combinations** — combining a **phone-number login pairing code reader** with the best pure-NVDA features from **WhatsAppNG (WhatsApp Desktop accessibility enhancements)**, **WhatsApp Desktop Enhancer**, and **WhatsApp Companion**.
 
-> **Status: Public Beta (`v0.9.12-beta`)** — Automated checks pass on real Windows (`x86` Python 3.11 and `x64` Python 3.13). Share testing feedback in **[GitHub Issues](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)**!
+> **Status: Public Beta (`v0.9.13-beta`)** — Automated checks pass on real Windows (`x86` Python 3.11 and `x64` Python 3.13). Share testing feedback in **[GitHub Issues](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/issues/new/choose)**!
 
 ---
 
 ## Download & Install
 
-1. Go to **[Releases](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases)** and download **`whatsAppFocusWalker-0.9.12.nvda-addon`** (no GitHub login required).
+1. Go to **[Releases](https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases)** and download **`whatsAppFocusWalker-0.9.13.nvda-addon`** (no GitHub login required).
 2. Press **Enter** (or double-click) the file in Windows File Explorer.
 3. Confirm installation and restart NVDA when prompted.
 4. **Automatic Updates:** Once installed, WhatsApp Focus Walker automatically checks GitHub when NVDA starts (after 20 seconds) and when the WhatsApp window opens (with a 2-minute safety gap between automatic checks), skips drafts and picks the highest published version, retries transient network errors (`URLError`, timeout, HTTP 5xx) after 2 minutes up to 3 total attempts, notifies each new version once (respecting **Skip This Version**), speaks every manual check outcome (*Checking for updates*, *New version X is available*, *You are up to date*, or the exact network/HTTP error), delays the update dialog safely (`wx.CallLater`, 500 ms), falls back to a Browse Mode message when a modal dialog/popup is already open, and offers one-click **Download & Install**. Manual checks run immediately with no gap via **NVDA Menu > Preferences > Settings > WhatsApp Focus Walker > Check for updates now**, **`Alt + Shift + U`**, **`NVDA + Ctrl + Shift + U`**, or **NVDA Menu > Tools > Check for WhatsApp Focus Walker updates**.
@@ -32,6 +32,7 @@ Open **NVDA Menu > Preferences > Settings > WhatsApp Focus Walker** (all saved v
   - **Announce total unread chats:** **Off** by default. Listens to `event_nameChange` on the chat-list header and speaks count changes (e.g. `"3 unread chats"`) at most once every 2 seconds.
   - **Read album captions:** **Off** by default. Prefixes photo album captions with `"Caption:"` when present; adds nothing extra when there is no caption.
   - **Chat filter (arrow navigation only):** **Off** by default. Choose *All chats* (default), *Private chats only*, *Groups only*, *Channels only*, or *Unread only*. Applies **only** to the add-on's `Down` / `Up` navigation without hiding, limiting, or reordering WhatsApp's own chat list; takes effect immediately on save and works alongside `Alt + Shift + P`.
+  - **Store build support (experimental):** **Off** by default. Enables fallback detection for Microsoft Store WhatsApp Desktop builds where controls lack standard `LIST` roles, descriptions, or screen rects: detects same-role sibling containers, scans deeper inside WebView2 / `DesktopChildSiteBridge` / `DOCUMENT` roots, reads labels from child `StaticText` / `TEXT` / `GRAPHIC` / `LINK` descendants (tolerating appended counts/states), maps the 6-item rail by position if labels are missing, uses tree order and non-button descendants when rects/text are absent, and announces a one-time Browse Mode hint (`F5` switches mode) if a shortcut fails. Does **not** alter behavior when off.
 - **NVDA Menu > Tools > WhatsApp Focus Walker submenu** (always available, manual only): *Launch WhatsApp (Stable)*, *Launch WhatsApp Beta*, *Force close WhatsApp (Stable)* (confirmation dialog first), and *Force close WhatsApp (Beta)* (confirmation dialog first).
 
 ---
@@ -83,7 +84,7 @@ Open **NVDA Menu > Preferences > Settings > WhatsApp Focus Walker** (all saved v
 | `Ctrl + Shift + S` | Select / Unselect message *(alias for `Shift + Space`)* |
 | `Ctrl + Shift + H` | Toggle silencing repetitive WhatsApp usage hints |
 | `Ctrl + F1` / `Alt + Shift + H` | Open built-in Quick Help window |
-| `F11` | Write diagnostic dump to `Documents\whatsapp-focus-dump.txt` *(logs key/scan timings, max slice time, last update check status, cache stats, settings, and redacts live pairing codes)* |
+| `F11` | Write diagnostic dump to `Documents\whatsapp-focus-dump.txt` *(logs key/scan timings, max slice time, last update check status, cache stats, settings, and redacts live pairing codes)* and, in the background, a full-tree Store diagnostic dump to `Documents\whatsapp-focus-dump-store.txt` *(window header, full subtree up to depth 15 / 6000 nodes with paths and rects, scan stats, section/call lookup diagnostics, rect counts, and pairing-code redaction)* |
 
 Customize any key in **NVDA Menu > Preferences > Input Gestures > WhatsApp Focus Walker**.
 

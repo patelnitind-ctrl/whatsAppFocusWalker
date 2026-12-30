@@ -741,14 +741,17 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			os.environ["USERPROFILE"] = tmp
 			try:
 				self.plugin.script_dump(FakeGesture("kb:f11"))
+				if self.plugin._store_dump_thread is not None:
+					self.plugin._store_dump_thread.join(timeout=5)
 				dump_path = os.path.join(tmp, "whatsapp-focus-dump.txt")
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.12", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.13", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
 				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
+				self.assertIn("storeBuildSupport=False", text)
 				self.assertIn("List cache:", text)
 				self.assertIn("max_slice_ms=", text)
 				self.assertIn("Update check:", text)
@@ -785,10 +788,17 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			os.environ["TEMP"] = os.environ["HOME"] = os.environ["USERPROFILE"] = tmp
 			try:
 				self.plugin.script_dump(FakeGesture("kb:f11"))
+				if self.plugin._store_dump_thread is not None:
+					self.plugin._store_dump_thread.join(timeout=5)
 				with open(os.path.join(tmp, "whatsapp-focus-dump.txt"), encoding="utf-8") as f:
 					dump_txt = f.read()
 				self.assertIn("Phone-link code detected: True", dump_txt)
 				self.assertNotIn("A7K9-M2P4", dump_txt)
+				with open(os.path.join(tmp, "whatsapp-focus-dump-store.txt"), encoding="utf-8") as f:
+					store_txt = f.read()
+				self.assertNotIn("A7K9-M2P4", store_txt)
+				self.assertNotIn("A7K9M2P4", store_txt)
+				self.assertIn("[REDACTED-CODE]", store_txt)
 			finally:
 				for k, v in old.items():
 					if v is not None:
@@ -1664,6 +1674,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			os.environ["TEMP"] = os.environ["HOME"] = os.environ["USERPROFILE"] = tmp
 			try:
 				self.plugin.script_dump(FakeGesture("kb:f11"))
+				if self.plugin._store_dump_thread is not None:
+					self.plugin._store_dump_thread.join(timeout=5)
 				with open(os.path.join(tmp, "whatsapp-focus-dump.txt"), encoding="utf-8") as f:
 					dump = f.read()
 			finally:
@@ -1688,19 +1700,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			{"tag_name": "v9.9.9-beta", "draft": True, "prerelease": True, "assets": []},
 			{"tag_name": "v0.9.4-beta", "draft": False, "prerelease": True, "assets": []},
 			{
-				"tag_name": "v0.9.13-beta",
+				"tag_name": "v0.9.14-beta",
 				"draft": False,
 				"prerelease": True,
-				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.13-beta",
+				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.14-beta",
 				"assets": [{
-					"name": "whatsAppFocusWalker-0.9.13.nvda-addon",
-					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.13-beta/whatsAppFocusWalker-0.9.13.nvda-addon",
+					"name": "whatsAppFocusWalker-0.9.14.nvda-addon",
+					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.14-beta/whatsAppFocusWalker-0.9.14.nvda-addon",
 				}],
 			},
 		]
 		rel = mod.parse_release_payload(payload)
 		self.assertIsNotNone(rel)
-		self.assertEqual(rel["version"], "v0.9.13-beta")
+		self.assertEqual(rel["version"], "v0.9.14-beta")
 
 		# Detailed fetch retries once on network error, falls back to /latest, and reports errors cleanly.
 		orig_fetch_json = mod._fetch_release_json
@@ -1714,7 +1726,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 
 			mod._fetch_release_json = _flaky
 			got, err = mod.fetch_latest_release_detailed(retry_delay=0.0)
-			self.assertEqual(got["version"], "v0.9.13-beta")
+			self.assertEqual(got["version"], "v0.9.14-beta")
 			self.assertEqual(err, "")
 			self.assertEqual(calls[0], mod.GITHUB_RELEASES_API)
 			self.assertEqual(calls[2], mod.GITHUB_LATEST_RELEASE_API)
@@ -1771,8 +1783,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.plugin._update_dialog_open = False
-				self.assertTrue(any(f"New version v0.9.13-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
-				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.13-beta")
+				self.assertTrue(any(f"New version v0.9.14-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.14-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -2248,19 +2260,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			orig_fetch_det = mod.fetch_latest_release_detailed
 			state_file = os.path.join(tmp, "state.json")
 			rel_13 = {
-				"version": "v0.9.13-beta",
-				"tag_name": "v0.9.13-beta",
-				"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.13-beta",
-				"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.13-beta/whatsAppFocusWalker-0.9.13.nvda-addon",
-				"asset_name": "whatsAppFocusWalker-0.9.13.nvda-addon",
+				"version": "v0.9.14-beta",
+				"tag_name": "v0.9.14-beta",
+				"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.14-beta",
+				"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.14-beta/whatsAppFocusWalker-0.9.14.nvda-addon",
+				"asset_name": "whatsAppFocusWalker-0.9.14.nvda-addon",
 				"notes": "Test release 13",
 			}
-			rel_14 = dict(rel_13, version="v0.9.14-beta", tag_name="v0.9.14-beta")
+			rel_14 = dict(rel_13, version="v0.9.15-beta", tag_name="v0.9.15-beta")
 			try:
 				mod._update_state_path = lambda: state_file
 				mod.save_update_state({"last_check": 0.0, "skipped_version": "", "notified_version": ""})
 
-				# First auto-check announces v0.9.13-beta and persists notified_version.
+				# First auto-check announces v0.9.14-beta and persists notified_version.
 				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_13, "")
 				state["messages"].clear()
 				state["browseable"].clear()
@@ -2270,10 +2282,10 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.13-beta", state["messages"][0])
-				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.13-beta")
+				self.assertIn("v0.9.14-beta", state["messages"][0])
+				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.14-beta")
 
-				# Second auto-check for the same v0.9.13-beta stays completely silent.
+				# Second auto-check for the same v0.9.14-beta stays completely silent.
 				state["messages"].clear()
 				state["browseable"].clear()
 				self.plugin._update_worker(manual=False)
@@ -2283,19 +2295,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertEqual(state["messages"], [])
 				self.assertEqual(state["browseable"], [])
 
-				# Manual check still reports v0.9.13-beta even after it was auto-notified.
+				# Manual check still reports v0.9.14-beta even after it was auto-notified.
 				state["messages"].clear()
 				self.plugin._update_worker(manual=True)
 				while state["call_later"]:
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.13-beta", state["messages"][0])
+				self.assertIn("v0.9.14-beta", state["messages"][0])
 
 				# Skipped version still suppresses auto-check.
 				st = mod.load_update_state()
-				st["skipped_version"] = "v0.9.14-beta"
-				st["notified_version"] = "v0.9.13-beta"
+				st["skipped_version"] = "v0.9.15-beta"
+				st["notified_version"] = "v0.9.14-beta"
 				mod.save_update_state(st)
 				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_14, "")
 				state["messages"].clear()
@@ -2314,8 +2326,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.14-beta", state["messages"][0])
-				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.14-beta")
+				self.assertIn("v0.9.15-beta", state["messages"][0])
+				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.15-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -2331,11 +2343,11 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(mod.UPDATE_DIALOG_DELAY_MS, 500)
 
 		rel = {
-			"version": "v0.9.13-beta",
-			"tag_name": "v0.9.13-beta",
-			"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.13-beta",
-			"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.13-beta/whatsAppFocusWalker-0.9.13.nvda-addon",
-			"asset_name": "whatsAppFocusWalker-0.9.13.nvda-addon",
+			"version": "v0.9.14-beta",
+			"tag_name": "v0.9.14-beta",
+			"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.14-beta",
+			"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.14-beta/whatsAppFocusWalker-0.9.14.nvda-addon",
+			"asset_name": "whatsAppFocusWalker-0.9.14.nvda-addon",
 			"notes": "Fix NVDA crash on update check",
 		}
 		orig_wx = mod.wx
@@ -2473,7 +2485,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				wx_timers[0].fn(*wx_timers[0].args, **wx_timers[0].kwargs)
 				self.assertEqual(len(created_dialogs), 0)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.13-beta", state["messages"][0])
+				self.assertIn("v0.9.14-beta", state["messages"][0])
 				self.assertEqual(len(state["browseable"]), 1)
 				self.assertIn("Fix NVDA crash on update check", state["browseable"][0][1])
 				self.assertIn(rel["download_url"], state["browseable"][0][1])
@@ -2821,6 +2833,422 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		finally:
 			mod.set_setting("chatFilterEnabled", orig_on)
 			mod.set_setting("chatFilterMode", orig_mode)
+
+
+class TestStoreBuildSupportAndDump(unittest.TestCase):
+	def setUp(self):
+		state["messages"].clear()
+		state["browseable"].clear()
+		state["call_later"].clear()
+		state["canceled"] = 0
+		state["clipboard"] = None
+		self.plugin = mod.GlobalPlugin()
+		state["plugin"] = self.plugin
+		mod.set_setting("storeBuildSupport", False)
+		self.plugin.apply_store_build_support(False)
+
+	def tearDown(self):
+		mod.set_setting("storeBuildSupport", False)
+		if self.plugin._store_dump_thread is not None:
+			self.plugin._store_dump_thread.join(timeout=2)
+		self.plugin.terminate()
+		state["plugin"] = None
+
+	def _build_fake_store_tree(self, app="whatsapp.root"):
+		"""Fake Microsoft Store build: NO LIST roles, empty descriptions, all rects (0,0,0,0),
+		6 unnamed rail items each with a named STATICTEXT child, unnamed call buttons with
+		named GRAPHIC/STATICTEXT children, and two sibling GROUPING containers where the
+		message container has more named non-button descendants.
+		"""
+		zero = (0, 0, 0, 0)
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app=app, location=zero)
+		doc = fg.add_child(FakeObj(FakeRole.DOCUMENT, "", app=app, location=zero, cls="WebView2"))
+
+		# 6-item vertical rail of unnamed BUTTON items with named STATICTEXT children
+		rail = doc.add_child(FakeObj(FakeRole.GROUPING, "", app=app, location=zero))
+		rail_items = {}
+		rail_labels = [
+			("chats", "Chats 12"),
+			("status", "Status"),
+			("communities", "Communities"),
+			("channels", "Channels, 3 unread"),
+			("calls", "Calls"),
+			("meta_ai", "Meta AI"),
+		]
+		for key, lbl in rail_labels:
+			btn = rail.add_child(FakeObj(FakeRole.BUTTON, "", desc="", app=app, location=zero))
+			btn.add_child(FakeObj(FakeRole.STATICTEXT, lbl, app=app, location=zero))
+			rail_items[key] = btn
+
+		# Unnamed Voice / Video call buttons with named descendant
+		header = doc.add_child(FakeObj(FakeRole.GROUPING, "", app=app, location=zero))
+		voice_btn = header.add_child(FakeObj(FakeRole.BUTTON, "", desc="", app=app, location=zero))
+		voice_btn.add_child(FakeObj(FakeRole.GRAPHIC, "Voice call", app=app, location=zero))
+		video_btn = header.add_child(FakeObj(FakeRole.BUTTON, "", desc="", app=app, location=zero))
+		video_btn.add_child(FakeObj(FakeRole.STATICTEXT, "Video call", app=app, location=zero))
+
+		# Two sibling GROUPING lists (NO LIST/TABLE/DATAGRID/TREEVIEW roles anywhere!)
+		panes = doc.add_child(FakeObj(FakeRole.GROUPING, "", app=app, location=zero))
+		chat_list = panes.add_child(FakeObj(FakeRole.GROUPING, "", app=app, location=zero))
+		c1 = chat_list.add_child(
+			FakeObj(FakeRole.GROUPING, "Alice", desc="", app=app, location=zero, states={FakeState.FOCUSABLE})
+		)
+		c2 = chat_list.add_child(
+			FakeObj(FakeRole.GROUPING, "Bob, 2 unread messages", desc="", app=app, location=zero, states={FakeState.FOCUSABLE})
+		)
+
+		msg_list = panes.add_child(FakeObj(FakeRole.GROUPING, "", app=app, location=zero))
+		m1 = msg_list.add_child(
+			FakeObj(FakeRole.GROUPING, "Msg 1", desc="", app=app, location=zero, states={FakeState.FOCUSABLE})
+		)
+		m1.add_child(FakeObj(FakeRole.STATICTEXT, "Alice", app=app, location=zero))
+		m1.add_child(FakeObj(FakeRole.STATICTEXT, "Hello from Store build", app=app, location=zero))
+		m1.add_child(FakeObj(FakeRole.STATICTEXT, "10:00 AM", app=app, location=zero))
+		m2 = msg_list.add_child(
+			FakeObj(FakeRole.GROUPING, "1 unread message", desc="", app=app, location=zero, states={FakeState.FOCUSABLE})
+		)
+		m2.add_child(FakeObj(FakeRole.STATICTEXT, "Alice", app=app, location=zero))
+		m2.add_child(FakeObj(FakeRole.STATICTEXT, "Are you there?", app=app, location=zero))
+		m2.add_child(FakeObj(FakeRole.STATICTEXT, "10:05 AM", app=app, location=zero))
+
+		return types.SimpleNamespace(
+			fg=fg,
+			doc=doc,
+			rail=rail,
+			rail_items=rail_items,
+			voice_btn=voice_btn,
+			video_btn=video_btn,
+			chat_list=chat_list,
+			c1=c1,
+			c2=c2,
+			msg_list=msg_list,
+			m1=m1,
+			m2=m2,
+		)
+
+	def test_store_setting_default_off_in_spec_defaults_and_panel(self):
+		self.assertIn("storeBuildSupport", mod._BOOL_SETTINGS)
+		self.assertIn("storeBuildSupport", mod.CONF_SPEC)
+		self.assertEqual(mod.CONF_SPEC["storeBuildSupport"], "boolean(default=False)")
+		self.assertIs(mod.DEFAULT_SETTINGS["storeBuildSupport"], False)
+		self.assertIs(mod.get_setting("storeBuildSupport"), False)
+
+		# Verify panel checkbox in BOTH guiHelper and plain branches.
+		class _FakeCheck:
+			def __init__(self, parent, label=""):
+				self.label = label
+				self.val = False
+			def SetValue(self, v):
+				self.val = bool(v)
+			def GetValue(self):
+				return self.val
+
+		class _FakeWidget:
+			def __init__(self, *a, **kw):
+				self.val = kw.get("initial", 0)
+			def SetSelection(self, i):
+				self.val = i
+			def GetSelection(self):
+				return self.val
+			def SetValue(self, v):
+				self.val = v
+			def GetValue(self):
+				return self.val
+			def Bind(self, *a, **kw):
+				pass
+
+		class _FakeSizer:
+			def Add(self, *a, **kw):
+				pass
+
+		class _FakeHelper:
+			def __init__(self, parent, sizer=None):
+				pass
+			def addItem(self, item):
+				return item
+			def addLabeledControl(self, label, cls, **kw):
+				return cls(None, **kw)
+
+		orig_wx, orig_gui, orig_sd = mod.wx, mod.gui, mod.settingsDialogs
+		try:
+			fake_wx = types.SimpleNamespace(
+				CheckBox=_FakeCheck,
+				Button=_FakeWidget,
+				Choice=_FakeWidget,
+				SpinCtrl=_FakeWidget,
+				StaticText=_FakeWidget,
+				TextCtrl=_FakeWidget,
+				EVT_BUTTON=1,
+				ALL=0,
+				EXPAND=0,
+			)
+			fake_sd = types.SimpleNamespace(AutoSettingsPanel=object)
+			mod.wx = fake_wx
+			mod.settingsDialogs = fake_sd
+
+			# guiHelper branch
+			mod.gui = types.SimpleNamespace(guiHelper=types.SimpleNamespace(BoxSizerHelper=_FakeHelper))
+			cls_gh = mod._build_settings_panel_class()
+			p1 = cls_gh()
+			p1.makeSettings(_FakeSizer())
+			self.assertEqual(p1._storeBuildCheck.label, "Store build support (experimental)")
+			self.assertIs(p1._storeBuildCheck.GetValue(), False)
+
+			# plain branch
+			mod.gui = types.SimpleNamespace(guiHelper=None)
+			cls_plain = mod._build_settings_panel_class()
+			p2 = cls_plain()
+			p2.makeSettings(_FakeSizer())
+			self.assertEqual(p2._storeBuildCheck.label, "Store build support (experimental)")
+			self.assertIs(p2._storeBuildCheck.GetValue(), False)
+			p2._storeBuildCheck.SetValue(True)
+			p2.onSave()
+			self.assertIs(mod.get_setting("storeBuildSupport"), True)
+		finally:
+			mod.wx, mod.gui, mod.settingsDialogs = orig_wx, orig_gui, orig_sd
+
+	def test_best_node_label_and_suffix_matching(self):
+		btn_name = FakeObj(FakeRole.BUTTON, "Chats", desc="Other")
+		self.assertEqual(mod.best_node_label(btn_name), "Chats")
+
+		btn_desc = FakeObj(FakeRole.BUTTON, "", desc="Status")
+		self.assertEqual(mod.best_node_label(btn_desc), "Status")
+
+		btn_child = FakeObj(FakeRole.BUTTON, "", desc="")
+		btn_child.add_child(FakeObj(FakeRole.GRAPHIC, "Voice call"))
+		self.assertEqual(mod.best_node_label(btn_child), "Voice call")
+
+		btn_link = FakeObj(FakeRole.BUTTON, "", desc="")
+		btn_link.add_child(FakeObj(FakeRole.LINK, "Channels, 5 unread"))
+		self.assertEqual(mod.best_node_label(btn_link), "Channels, 5 unread")
+
+		self.assertEqual(mod._label_matches_word("Chats 12", "chats"), "exact")
+		self.assertEqual(mod._label_matches_word("Chats, 12 unread", "chats"), "exact")
+		self.assertEqual(mod._label_matches_word("Open Video Call", "video call"), "partial")
+		self.assertEqual(mod._label_matches_word("Settings", "chats"), "")
+
+	def test_fallback_list_candidate_rule_rejects_filter_strip_and_rail(self):
+		# Valid fallback container: 2 same-role labeled GROUPING siblings
+		cont = FakeObj(FakeRole.GROUPING, "")
+		cont.add_child(FakeObj(FakeRole.GROUPING, "Alice"))
+		cont.add_child(FakeObj(FakeRole.GROUPING, "Bob"))
+		self.assertTrue(mod._is_store_fallback_list_candidate(cont, cont.children))
+
+		# Rejects filter strip of toggle buttons
+		filt = FakeObj(FakeRole.GROUPING, "")
+		for lbl in ("All", "Unread", "Groups"):
+			filt.add_child(FakeObj(FakeRole.TOGGLEBUTTON, lbl))
+		self.assertFalse(mod._is_store_fallback_list_candidate(filt, filt.children))
+
+		# Rejects 6-item vertical navigation rail
+		rail = FakeObj(FakeRole.GROUPING, "")
+		for lbl in ("Chats", "Status", "Communities", "Channels", "Calls", "Meta AI"):
+			b = rail.add_child(FakeObj(FakeRole.BUTTON, ""))
+			b.add_child(FakeObj(FakeRole.STATICTEXT, lbl))
+		self.assertFalse(mod._is_store_fallback_list_candidate(rail, rail.children))
+
+	def test_six_item_rail_position_fallback_all_sections(self):
+		fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 1200, 800))
+		rail = fg.add_child(FakeObj(FakeRole.GROUPING, "", app="whatsapp.root", location=(0, 0, 80, 800)))
+		items = []
+		for i in range(6):
+			items.append(rail.add_child(FakeObj(FakeRole.BUTTON, "", app="whatsapp.root", location=(0, i * 60, 80, i * 60 + 50))))
+		expected = ("chats", "status", "communities", "channels", "calls", "meta_ai")
+		for idx, key in enumerate(expected):
+			got = mod.find_section_by_position(fg, key)
+			self.assertIs(got, items[idx])
+
+		# When Store build support is ON and labels are completely missing, _open_section announces "by position".
+		mod.set_setting("storeBuildSupport", True)
+		self.plugin.apply_store_build_support(True)
+		state["fg"] = fg
+		state["focus"] = fg
+		state["messages"].clear()
+		self.plugin.script_openStatusSection(FakeGesture("kb:alt+shift+2"))
+		self.assertEqual(items[1].action_count, 1)
+		self.assertTrue(any("by position" in m for m in state["messages"]))
+
+	def test_fake_store_build_fails_off_and_succeeds_on(self):
+		st = self._build_fake_store_tree()
+		state["fg"] = st.fg
+		state["focus"] = st.fg
+
+		# --- Setting OFF (default): classic path MUST stay unchanged and fail on the Store tree ---
+		mod.set_setting("storeBuildSupport", False)
+		self.plugin.apply_store_build_support(False)
+		(msg_off, msg_kids_off), (chat_off, chat_kids_off) = self.plugin._lists(st.fg, force=True)
+		self.assertIsNone(msg_off)
+		self.assertEqual(msg_kids_off, [])
+		self.assertIsNone(chat_off)
+		self.assertEqual(chat_kids_off, [])
+
+		state["messages"].clear()
+		self.plugin.script_nextUnreadChat(FakeGesture("kb:alt+u"))
+		self.assertTrue(any("Chat list not found." in m for m in state["messages"]))
+
+		state["messages"].clear()
+		self.plugin.script_firstUnreadMessage(FakeGesture("kb:alt+3"))
+		self.assertTrue(any("No messages found. Open a chat first." in m for m in state["messages"]))
+
+		state["messages"].clear()
+		self.plugin.script_openStatusSection(FakeGesture("kb:alt+shift+2"))
+		self.assertTrue(any("section not found." in m for m in state["messages"]))
+
+		state["messages"].clear()
+		self.plugin.script_focusVoiceCall(FakeGesture("kb:alt+shift+c"))
+		self.assertTrue(any("button not found." in m for m in state["messages"]))
+
+		# --- Setting ON: Store fallback finds lists, sections, call buttons, Alt+U, Alt+2, Alt+3 ---
+		mod.set_setting("storeBuildSupport", True)
+		self.plugin.apply_store_build_support(True)
+		(msg_on, msg_kids_on), (chat_on, chat_kids_on) = self.plugin._lists(st.fg, force=True)
+		self.assertIs(msg_on, st.msg_list)
+		self.assertEqual(len(msg_kids_on), 2)
+		self.assertIs(chat_on, st.chat_list)
+		self.assertEqual(len(chat_kids_on), 2)
+
+		# All 6 sections resolve
+		for script_name, key in (
+			("script_openChatsSection", "chats"),
+			("script_openStatusSection", "status"),
+			("script_openCommunitiesSection", "communities"),
+			("script_openChannelsSection", "channels"),
+			("script_openCallsSection", "calls"),
+			("script_openMetaAISection", "meta_ai"),
+		):
+			state["messages"].clear()
+			getattr(self.plugin, script_name)(FakeGesture("kb:alt+shift+1"))
+			if key == "chats":
+				# Chats focuses the chat list when found
+				self.assertIs(state["focus"], st.c1)
+			else:
+				self.assertEqual(st.rail_items[key].action_count, 1)
+
+		# Voice & Video call buttons resolve
+		state["messages"].clear()
+		self.plugin.script_focusVoiceCall(FakeGesture("kb:alt+shift+c"))
+		self.assertIs(state["focus"], st.voice_btn)
+		self.assertTrue(any("Voice call button focused" in m for m in state["messages"]))
+
+		state["messages"].clear()
+		self.plugin.script_focusVideoCall(FakeGesture("kb:alt+shift+v"))
+		self.assertIs(state["focus"], st.video_btn)
+		self.assertTrue(any("Video call button focused" in m for m in state["messages"]))
+
+		# Alt+U jumps to unread chat (c2)
+		state["focus"] = st.c1
+		state["messages"].clear()
+		self.plugin.script_nextUnreadChat(FakeGesture("kb:alt+u"))
+		self.assertIs(state["focus"], st.c2)
+
+		# Alt+3 jumps to first unread message (m2)
+		state["focus"] = st.m1
+		state["messages"].clear()
+		self.plugin.script_firstUnreadMessage(FakeGesture("kb:alt+3"))
+		self.assertIs(state["focus"], st.m2)
+
+		# Alt+2 (next message) steps through messages
+		state["focus"] = st.m1
+		state["messages"].clear()
+		self.plugin.script_next(FakeGesture("kb:alt+2"))
+		self.assertTrue(bool(state["messages"]))
+		self.assertFalse(any("No messages found" in m for m in state["messages"]))
+
+	def test_browse_mode_one_time_hint_only_when_store_support_on(self):
+		st = self._build_fake_store_tree()
+		st.fg.treeInterceptor = types.SimpleNamespace(passThrough=False)
+		state["fg"] = st.fg
+		state["focus"] = st.fg
+
+		# Setting OFF: no Browse Mode hint spoken
+		mod.set_setting("storeBuildSupport", False)
+		self.plugin.apply_store_build_support(False)
+		state["messages"].clear()
+		self.plugin.script_focusVoiceCall(FakeGesture("kb:alt+shift+c"))
+		self.assertFalse(any("Browse Mode is active" in m for m in state["messages"]))
+
+		# Setting ON: spoken ONCE across repeated failures (never silently switched)
+		mod.set_setting("storeBuildSupport", True)
+		self.plugin.apply_store_build_support(True)
+		empty_fg = FakeObj(FakeRole.WINDOW, "WhatsApp", app="whatsapp.root", location=(0, 0, 0, 0))
+		empty_fg.treeInterceptor = types.SimpleNamespace(passThrough=False)
+		state["fg"] = empty_fg
+		state["focus"] = empty_fg
+		state["messages"].clear()
+		self.plugin.script_focusVoiceCall(FakeGesture("kb:alt+shift+c"))
+		self.plugin.script_focusVideoCall(FakeGesture("kb:alt+shift+v"))
+		hints = [m for m in state["messages"] if "Browse Mode is active in WhatsApp. Press F5 to switch mode." in m]
+		self.assertEqual(len(hints), 1)
+		self.assertFalse(empty_fg.treeInterceptor.passThrough)
+
+	def test_f11_store_dump_writer_contents_and_background_summary(self):
+		st = self._build_fake_store_tree()
+		# Add a long name & desc to verify 120-char truncation, plus a fake pairing code to verify redaction.
+		long_node = st.doc.add_child(
+			FakeObj(FakeRole.STATICTEXT, "N" * 160, desc="D" * 160, value="V" * 10, app="whatsapp.root", location=(0, 0, 0, 0), cls="StoreText")
+		)
+		st.doc.add_child(FakeObj(FakeRole.STATICTEXT, "Enter code: B2C4-D6E8", app="whatsapp.root", location=(0, 0, 0, 0)))
+		self.assertIsNotNone(long_node)
+		state["fg"] = st.fg
+		state["focus"] = st.c1
+		state["messages"].clear()
+		with tempfile.TemporaryDirectory() as tmp:
+			old = {k: os.environ.get(k) for k in ("TEMP", "HOME", "USERPROFILE")}
+			os.environ["TEMP"] = os.environ["HOME"] = os.environ["USERPROFILE"] = tmp
+			try:
+				self.plugin.script_dump(FakeGesture("kb:f11"))
+				self.assertIsNotNone(self.plugin._store_dump_thread)
+				self.plugin._store_dump_thread.join(timeout=5)
+				while state["call_later"]:
+					_d, fn, args, kw = state["call_later"].pop(0)
+					fn(*args, **kw)
+				main_path = os.path.join(tmp, "whatsapp-focus-dump.txt")
+				store_path = os.path.join(tmp, "whatsapp-focus-dump-store.txt")
+				self.assertTrue(os.path.isfile(main_path))
+				self.assertTrue(os.path.isfile(store_path))
+				with open(store_path, encoding="utf-8") as f:
+					txt = f.read()
+				self.assertIn(f"WhatsApp Focus Walker {mod.ADDON_VERSION} Store build diagnostic dump", txt)
+				self.assertIn("Windows:", txt)
+				self.assertIn("Window title: WhatsApp", txt)
+				self.assertIn("Window appModule.appName: whatsapp.root", txt)
+				self.assertIn("Focus appModule.appName: whatsapp.root", txt)
+				self.assertIn("Process name:", txt)
+				self.assertIn("Browse Mode active:", txt)
+				self.assertIn("storeBuildSupport=False", txt)
+				self.assertIn("== Full window subtree ==", txt)
+				self.assertIn("path=0/0", txt)
+				self.assertIn("class='WebView2'", txt)
+				self.assertIn("children=", txt)
+				self.assertNotIn("N" * 130, txt)
+				self.assertNotIn("D" * 130, txt)
+				self.assertIn("== Scan results ==", txt)
+				self.assertIn("SCAN_MAX_DEPTH=10", txt)
+				self.assertIn("SCAN_NODE_CAP=300", txt)
+				self.assertIn("STORE_SCAN_MAX_DEPTH=15", txt)
+				self.assertIn("STORE_SCAN_NODE_CAP=6000", txt)
+				self.assertIn("== Lookups ==", txt)
+				for sk in ("chats", "status", "communities", "channels", "calls", "meta_ai"):
+					self.assertIn(f"section:{sk}: NONE", txt)
+				self.assertIn("voice_call: NONE", txt)
+				self.assertIn("video_call: NONE", txt)
+				self.assertIn("no matching label", txt)
+				self.assertIn("== Rects ==", txt)
+				self.assertIn("usable_rects=0", txt)
+				self.assertNotIn("B2C4-D6E8", txt)
+				self.assertNotIn("B2C4D6E8", txt)
+				self.assertIn("[REDACTED-CODE]", txt)
+				# Spoken summary includes both paths + summary counts
+				self.assertTrue(any(
+					main_path in m and store_path in m and "nodes" in m and "deepest depth" in m and "list nodes" in m
+					for m in state["messages"]
+				))
+			finally:
+				for k, v in old.items():
+					if v is not None:
+						os.environ[k] = v
+					else:
+						os.environ.pop(k, None)
 
 
 if __name__ == "__main__":
