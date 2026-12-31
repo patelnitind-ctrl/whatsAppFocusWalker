@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-"""WhatsApp Focus Walker 0.9.14 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.15 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -132,7 +132,7 @@ except Exception:  # pragma: no cover
 
 # Translators: Category name shown in NVDA Input Gestures and Settings dialogs.
 CATEGORY = _("WhatsApp Focus Walker")
-ADDON_VERSION = "0.9.14"
+ADDON_VERSION = "0.9.15"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -489,7 +489,7 @@ _USAGE_HINT_PATTERNS = (
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
 # Translators: Full Quick Help guide shown in a Browse Mode reading window when pressing Ctrl+F1 or Alt+Shift+H.
-HELP_TEXT = _("""WhatsApp Focus Walker 0.9.14 - Quick Help Guide
+HELP_TEXT = _("""WhatsApp Focus Walker 0.9.15 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -3592,24 +3592,94 @@ def save_update_state(data, path=None):
 		return False
 
 
+def _log_update_module_info(message):
+	if log is None:
+		return
+	try:
+		log.info(f"whatsAppFocusWalker update: {message}")
+	except Exception:
+		pass
+
+
+def _find_addon_asset(release):
+	"""Return (asset_name, download_url) for the first safe GitHub .nvda-addon asset, or ('', '')."""
+	if not isinstance(release, dict):
+		return "", ""
+	for asset in (release.get("assets") or []):
+		if not isinstance(asset, dict):
+			continue
+		name = str(asset.get("name") or "")
+		url = str(asset.get("browser_download_url") or "")
+		if (
+			name.lower().endswith(".nvda-addon")
+			and url.lower().endswith(".nvda-addon")
+			and _is_safe_github_url(url)
+		):
+			return os.path.basename(name), url
+	return "", ""
+
+
+def _has_direct_addon_asset(release):
+	"""Return True only when release carries a safe GitHub .nvda-addon asset."""
+	if not isinstance(release, dict):
+		return False
+	asset_name = str(release.get("asset_name") or "").strip()
+	download_url = str(release.get("download_url") or "").strip()
+	return (
+		bool(asset_name)
+		and asset_name.lower().endswith(".nvda-addon")
+		and download_url.lower().endswith(".nvda-addon")
+		and _is_safe_github_url(download_url)
+	)
+
+
 def parse_release_payload(payload):
-	"""Extract release metadata from GitHub Releases API JSON response."""
+	"""Extract release metadata from GitHub Releases API JSON response.
+
+	Skips drafts and any release whose assets do not yet include a .nvda-addon
+	file with a safe GitHub download URL so updates are never offered during
+	the CI gap before the package is attached.
+	"""
 	release = None
+	asset_name = ""
+	download_url = ""
 	if isinstance(payload, list):
 		best_ver = None
 		for item in payload:
 			if not isinstance(item, dict) or item.get("draft"):
 				continue
-			tag = str(item.get("tag_name") or item.get("name") or "")
-			ver = parse_version(tag) if tag else None
+			tag = str(item.get("tag_name") or item.get("name") or "").strip()
+			if not tag:
+				continue
+			cand_name, cand_url = _find_addon_asset(item)
+			if not cand_name or not cand_url:
+				_log_update_module_info(
+					f"skipping release {tag}: no .nvda-addon asset with safe GitHub download URL yet"
+				)
+				continue
+			ver = parse_version(tag)
 			if release is None:
 				release = item
 				best_ver = ver
+				asset_name = cand_name
+				download_url = cand_url
 			elif ver is not None and (best_ver is None or ver > best_ver):
 				release = item
 				best_ver = ver
+				asset_name = cand_name
+				download_url = cand_url
 	elif isinstance(payload, dict) and not payload.get("draft"):
-		release = payload
+		tag = str(payload.get("tag_name") or "").strip()
+		if tag:
+			cand_name, cand_url = _find_addon_asset(payload)
+			if not cand_name or not cand_url:
+				_log_update_module_info(
+					f"skipping release {tag}: no .nvda-addon asset with safe GitHub download URL yet"
+				)
+				return None
+			release = payload
+			asset_name = cand_name
+			download_url = cand_url
 	if not release:
 		return None
 	tag = str(release.get("tag_name") or "").strip()
@@ -3618,17 +3688,6 @@ def parse_release_payload(payload):
 	html_url = str(release.get("html_url") or GITHUB_RELEASES_PAGE).strip()
 	if not _is_safe_github_url(html_url):
 		html_url = GITHUB_RELEASES_PAGE
-	download_url = html_url
-	asset_name = ""
-	for asset in (release.get("assets") or []):
-		if not isinstance(asset, dict):
-			continue
-		name = str(asset.get("name") or "")
-		url = str(asset.get("browser_download_url") or "")
-		if name.lower().endswith(".nvda-addon") and _is_safe_github_url(url):
-			download_url = url
-			asset_name = os.path.basename(name)
-			break
 	notes = str(release.get("body") or "").strip()
 	if len(notes) > 1500:
 		notes = notes[:1500].rstrip() + "..."
@@ -7074,8 +7133,24 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		save_update_state(state_data)
 		remote_ver = str(release.get("version") or "").strip()
 		remote_tag = str(release.get("tag_name") or remote_ver or "").strip()
-		self._last_update_remote_tag = remote_tag
 		self._last_update_error = ""
+		if not _has_direct_addon_asset(release):
+			if is_newer_version(remote_ver, ADDON_VERSION):
+				self._log_update_info(
+					f"skipping release {remote_tag}: no .nvda-addon asset with safe GitHub download URL yet"
+				)
+			self._last_update_result = "up_to_date"
+			self._last_update_remote_tag = "" if is_newer_version(remote_ver, ADDON_VERSION) else remote_tag
+			if manual:
+				self._log_update_info(f"result received: up_to_date (current={ADDON_VERSION})")
+				core.callLater(
+					0,
+					speak_now,
+					# Translators: Spoken when the installed add-on version is already up to date.
+					_("You are up to date, version {version}.").format(version=ADDON_VERSION),
+				)
+			return
+		self._last_update_remote_tag = remote_tag
 		if not is_newer_version(remote_ver, ADDON_VERSION):
 			self._last_update_result = "up_to_date"
 			if manual:
@@ -7260,6 +7335,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return
 		# Translators: Fallback label when a new release version string is missing.
 		ver = release.get("version", _("new version"))
+		if not _has_direct_addon_asset(release):
+			self._log_update_info(f"skipping update notification for {ver}: no .nvda-addon asset attached yet")
+			return
 		if manual:
 			self._log_update_info(f"attempting to open update dialog for {ver}")
 		if self._update_dialog_open:
@@ -7282,7 +7360,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# Translators: Fallback release notes text shown when GitHub release notes are empty.
 		notes = release.get("notes") or _("See the GitHub release page for full release notes.")
 		release_url = release.get("release_url") or GITHUB_RELEASES_PAGE
-		has_direct = bool(release.get("asset_name")) and str(release.get("download_url", "")).lower().endswith(".nvda-addon")
+		has_direct = _has_direct_addon_asset(release)
 
 		if wx is None or gui is None:
 			if manual:
