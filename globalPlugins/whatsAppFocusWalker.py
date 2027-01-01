@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-"""WhatsApp Focus Walker 0.9.15 - an NVDA add-on for WhatsApp Desktop.
+"""WhatsApp Focus Walker 0.9.16 - an NVDA add-on for WhatsApp Desktop.
 
 Simple, fast, non-intrusive navigation using Arrow keys, Tab, Enter, Space, and Escape:
 - Chat list: Down / Up / Left / Right Arrows and Enter pass straight through to
@@ -132,7 +132,7 @@ except Exception:  # pragma: no cover
 
 # Translators: Category name shown in NVDA Input Gestures and Settings dialogs.
 CATEGORY = _("WhatsApp Focus Walker")
-ADDON_VERSION = "0.9.15"
+ADDON_VERSION = "0.9.16"
 CONFIG_SECTION = "whatsAppFocusWalker"
 CACHE_TTL_DEFAULT = 5
 CACHE_TTL_MIN = 1
@@ -489,7 +489,7 @@ _USAGE_HINT_PATTERNS = (
 TEMP_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".tmp", ".opdownload")
 
 # Translators: Full Quick Help guide shown in a Browse Mode reading window when pressing Ctrl+F1 or Alt+Shift+H.
-HELP_TEXT = _("""WhatsApp Focus Walker 0.9.15 - Quick Help Guide
+HELP_TEXT = _("""WhatsApp Focus Walker 0.9.16 - Quick Help Guide
 
 === Simple Controls (no shortcuts required) ===
 - Down / Up / Left / Right Arrow:
@@ -4143,6 +4143,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._tools_submenu_item = None
 		self._tools_submenu = None
 		self._update_dialog_open = False
+		self._update_lock = threading.Lock()
+		self._pending_manual_check = False
 		self._last_unread_count = None
 		self._last_unread_announce_ts = 0.0
 		self._browse_mode_hint_given = False
@@ -7065,114 +7067,147 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def start_update_check(self, manual=False, attempt=1):
 		if self._terminated:
 			return
-		if manual:
-			# Cancel any pending auto-retry; manual checks run immediately with no gap.
-			self._update_retry_token += 1
-			self._log_update_info(f"manual check started (current={ADDON_VERSION}, attempt={attempt})")
-		if self._update_thread is not None and self._update_thread.is_alive():
+		with self._update_lock:
 			if manual:
-				self._log_update_info("manual check skipped: another check thread is already running")
-				# Translators: Spoken when the user starts a manual update check while one is already running.
+				# Cancel any pending auto-retry; manual checks run immediately with no gap.
+				self._update_retry_token += 1
+				self._log_update_info(f"manual check started (current={ADDON_VERSION}, attempt={attempt})")
+			if self._update_thread is not None and self._update_thread.is_alive():
+				if manual:
+					self._pending_manual_check = True
+					self._log_update_info("manual check joined running check thread")
+					# Translators: Spoken when the user starts a manual update check while one is already running.
+					speak_now(_("Checking for updates."))
+				return
+			self._pending_manual_check = False
+			if manual:
+				# Translators: Spoken immediately when a manual update check starts.
 				speak_now(_("Checking for updates."))
-			return
-		if manual:
-			# Translators: Spoken immediately when a manual update check starts.
-			speak_now(_("Checking for updates."))
-		self._update_thread = threading.Thread(
-			target=self._update_worker,
-			args=(manual, attempt),
-			daemon=True,
-		)
-		self._update_thread.start()
+			self._update_thread = threading.Thread(
+				target=self._update_worker,
+				args=(manual, attempt),
+				daemon=True,
+			)
+			self._update_thread.start()
+
+	def _consume_manual_flag(self, manual):
+		with self._update_lock:
+			is_manual = bool(manual or self._pending_manual_check)
+			self._pending_manual_check = False
+			return is_manual
 
 	def _update_worker(self, manual=False, attempt=1):
-		now = time.time()
-		err = ""
-		if fetch_latest_release is _ORIG_FETCH_LATEST_RELEASE:
-			release, err = fetch_latest_release_detailed()
-		else:
-			try:
-				release = fetch_latest_release()
-				if release is None:
-					err = "No published release found"
-			except Exception as e:
-				release = None
-				err = type(e).__name__ or "Error"
-		if self._terminated:
-			return
-		self._last_update_check_at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
-		if release is None:
+		try:
+			now = time.time()
+			err = ""
+			if fetch_latest_release is _ORIG_FETCH_LATEST_RELEASE:
+				release, err = fetch_latest_release_detailed()
+			else:
+				try:
+					release = fetch_latest_release()
+					if release is None:
+						err = "No published release found"
+				except Exception as e:
+					release = None
+					err = type(e).__name__ or "Error"
+			if self._terminated:
+				return
+			is_manual = self._consume_manual_flag(manual)
+			self._last_update_check_at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+			if release is None:
+				self._last_update_result = "error"
+				self._last_update_remote_tag = ""
+				self._last_update_error = err or "Unknown error"
+				if is_manual:
+					self._log_update_info(f"result received: error ({self._last_update_error})")
+					reason = str(self._last_update_error).strip().rstrip(".") or "Unknown error"
+					# Translators: Spoken when checking for updates fails; followed by the short reason (HTTP status or exception name).
+					msg = _("Could not check for updates. {reason}.").format(reason=reason)
+					core.callLater(0, speak_now, msg)
+				elif (
+					attempt < UPDATE_MAX_ATTEMPTS
+					and is_retryable_update_error(self._last_update_error)
+					and get_setting("autoCheckUpdates")
+				):
+					self._update_retry_token += 1
+					retry_token = self._update_retry_token
+					try:
+						core.callLater(
+							UPDATE_RETRY_DELAY_MS,
+							self._run_scheduled_update_retry,
+							retry_token,
+							attempt + 1,
+						)
+					except Exception:
+						pass
+				return
+			self._update_retry_token += 1
+			state_data = load_update_state()
+			state_data["last_check"] = now
+			save_update_state(state_data)
+			remote_ver = str(release.get("version") or "").strip()
+			remote_tag = str(release.get("tag_name") or remote_ver or "").strip()
+			self._last_update_error = ""
+			if not _has_direct_addon_asset(release):
+				if is_newer_version(remote_ver, ADDON_VERSION):
+					self._log_update_info(
+						f"skipping release {remote_tag}: no .nvda-addon asset with safe GitHub download URL yet"
+					)
+				self._last_update_result = "up_to_date"
+				self._last_update_remote_tag = "" if is_newer_version(remote_ver, ADDON_VERSION) else remote_tag
+				if is_manual:
+					self._log_update_info(f"result received: up_to_date (current={ADDON_VERSION})")
+					core.callLater(
+						0,
+						speak_now,
+						# Translators: Spoken when the installed add-on version is already the latest release.
+						_("You have the latest version, {current}.").format(current=ADDON_VERSION),
+					)
+				return
+			self._last_update_remote_tag = remote_tag
+			if not is_newer_version(remote_ver, ADDON_VERSION):
+				self._last_update_result = "up_to_date"
+				if is_manual:
+					self._log_update_info(f"result received: up_to_date (remote={remote_tag}, current={ADDON_VERSION})")
+					core.callLater(
+						0,
+						speak_now,
+						# Translators: Spoken when the installed add-on version is already the latest release.
+						_("You have the latest version, {current}.").format(current=ADDON_VERSION),
+					)
+				return
+			self._last_update_result = "update_available"
+			if is_manual:
+				self._log_update_info(f"result received: update_available (remote={remote_tag}, current={ADDON_VERSION})")
+			skipped = str(state_data.get("skipped_version") or "").strip()
+			notified = str(state_data.get("notified_version") or "").strip()
+			if not is_manual:
+				if skipped and skipped == remote_ver:
+					return
+				if notified and notified == remote_ver:
+					return
+			# Speak exactly one clear result line via core.callLater(0, speak_now, ...)
+			# and pass announce=False so the update dialog does not repeat it.
+			core.callLater(
+				0,
+				speak_now,
+				# Translators: Spoken when an update check finds a newer add-on version on GitHub.
+				_("New update available: {version}.").format(version=remote_ver),
+			)
+			core.callLater(0, self._schedule_update_notification, release, is_manual, False)
+		except Exception as e:
+			if self._terminated:
+				return
+			is_manual = self._consume_manual_flag(manual)
+			reason = (type(e).__name__ or "Error").rstrip(".")
 			self._last_update_result = "error"
 			self._last_update_remote_tag = ""
-			self._last_update_error = err or "Unknown error"
-			if manual:
-				self._log_update_info(f"result received: error ({self._last_update_error})")
-				# Translators: Spoken when checking for updates fails; includes the HTTP status or exception name.
-				msg = _("Could not check for updates: {error}.").format(error=self._last_update_error)
+			self._last_update_error = reason
+			self._log_update_info(f"unexpected update check error: {reason}: {e}")
+			if is_manual:
+				# Translators: Spoken when checking for updates fails; followed by the short reason (HTTP status or exception name).
+				msg = _("Could not check for updates. {reason}.").format(reason=reason)
 				core.callLater(0, speak_now, msg)
-			elif (
-				attempt < UPDATE_MAX_ATTEMPTS
-				and is_retryable_update_error(self._last_update_error)
-				and get_setting("autoCheckUpdates")
-			):
-				self._update_retry_token += 1
-				retry_token = self._update_retry_token
-				try:
-					core.callLater(
-						UPDATE_RETRY_DELAY_MS,
-						self._run_scheduled_update_retry,
-						retry_token,
-						attempt + 1,
-					)
-				except Exception:
-					pass
-			return
-		self._update_retry_token += 1
-		state_data = load_update_state()
-		state_data["last_check"] = now
-		save_update_state(state_data)
-		remote_ver = str(release.get("version") or "").strip()
-		remote_tag = str(release.get("tag_name") or remote_ver or "").strip()
-		self._last_update_error = ""
-		if not _has_direct_addon_asset(release):
-			if is_newer_version(remote_ver, ADDON_VERSION):
-				self._log_update_info(
-					f"skipping release {remote_tag}: no .nvda-addon asset with safe GitHub download URL yet"
-				)
-			self._last_update_result = "up_to_date"
-			self._last_update_remote_tag = "" if is_newer_version(remote_ver, ADDON_VERSION) else remote_tag
-			if manual:
-				self._log_update_info(f"result received: up_to_date (current={ADDON_VERSION})")
-				core.callLater(
-					0,
-					speak_now,
-					# Translators: Spoken when the installed add-on version is already up to date.
-					_("You are up to date, version {version}.").format(version=ADDON_VERSION),
-				)
-			return
-		self._last_update_remote_tag = remote_tag
-		if not is_newer_version(remote_ver, ADDON_VERSION):
-			self._last_update_result = "up_to_date"
-			if manual:
-				self._log_update_info(f"result received: up_to_date (remote={remote_tag}, current={ADDON_VERSION})")
-				core.callLater(
-					0,
-					speak_now,
-					# Translators: Spoken when the installed add-on version is already up to date.
-					_("You are up to date, version {version}.").format(version=ADDON_VERSION),
-				)
-			return
-		self._last_update_result = "update_available"
-		if manual:
-			self._log_update_info(f"result received: update_available (remote={remote_tag}, current={ADDON_VERSION})")
-		skipped = str(state_data.get("skipped_version") or "").strip()
-		notified = str(state_data.get("notified_version") or "").strip()
-		if not manual:
-			if skipped and skipped == remote_ver:
-				return
-			if notified and notified == remote_ver:
-				return
-		core.callLater(0, self._schedule_update_notification, release, manual)
 
 	def _download_and_open_update(self, release):
 		# Translators: Spoken when starting download of a newer add-on version.
@@ -7271,9 +7306,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _show_update_browseable(self, ver, release, notes, release_url, announce=True, manual=False):
 		if announce:
 			# Translators: Spoken when a newer add-on version is found on GitHub.
-			ui.message(_("New version {new_version} is available, you have {current_version}.").format(
-				new_version=ver, current_version=ADDON_VERSION
-			))
+			ui.message(_("New update available: {version}.").format(version=ver))
 		# Translators: Text shown in a browseable message when an update is available without a modal wx dialog.
 		msg = _(
 			"WhatsApp Focus Walker update available!\n\n"
@@ -7299,7 +7332,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				self._log_update_info(f"browseableMessage failed for {ver}: {type(e).__name__}: {e}")
 			ui.message(msg)
 
-	def _schedule_update_notification(self, release, manual=False):
+	def _schedule_update_notification(self, release, manual=False, announce=True):
 		if self._terminated:
 			return
 		old_timer = self._update_notify_timer
@@ -7318,18 +7351,19 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					self._show_update_notification,
 					release,
 					manual,
+					announce,
 				)
 				return
 			except Exception as e:
 				if manual:
 					self._log_update_info(f"wx.CallLater failed ({type(e).__name__}: {e}), falling back to core.callLater")
 		try:
-			core.callLater(UPDATE_DIALOG_DELAY_MS, self._show_update_notification, release, manual)
+			core.callLater(UPDATE_DIALOG_DELAY_MS, self._show_update_notification, release, manual, announce)
 		except Exception as e:
 			if manual:
 				self._log_update_info(f"core.callLater failed for notification: {type(e).__name__}: {e}")
 
-	def _show_update_notification(self, release, manual=False):
+	def _show_update_notification(self, release, manual=False, announce=True):
 		self._update_notify_timer = None
 		if self._terminated:
 			return
@@ -7342,11 +7376,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._log_update_info(f"attempting to open update dialog for {ver}")
 		if self._update_dialog_open:
 			if manual:
-				self._log_update_info("update dialog already open; speaking availability only")
-				# Translators: Spoken when a manual check finds a newer version while the update dialog is already open.
-				speak_now(_("New version {new_version} is available, you have {current_version}.").format(
-					new_version=ver, current_version=ADDON_VERSION
-				))
+				self._log_update_info("update dialog already open; skipping duplicate modal dialog")
+				if announce:
+					# Translators: Spoken when a manual check finds a newer version while the update dialog is already open.
+					speak_now(_("New update available: {version}.").format(version=ver))
 			return
 		raw_ver = str(release.get("version") or "").strip()
 		if raw_ver:
@@ -7365,19 +7398,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if wx is None or gui is None:
 			if manual:
 				self._log_update_info("wx/gui unavailable; using browseableMessage fallback")
-			self._show_update_browseable(ver, release, notes, release_url, announce=True, manual=manual)
+			self._show_update_browseable(ver, release, notes, release_url, announce=announce, manual=manual)
 			return
 
 		if self._has_open_modal_window():
 			if manual:
 				self._log_update_info("modal window or popup detected; skipping modal dialog and using browseableMessage")
-			self._show_update_browseable(ver, release, notes, release_url, announce=True, manual=manual)
+			self._show_update_browseable(ver, release, notes, release_url, announce=announce, manual=manual)
 			return
 
-		# Translators: Spoken when a newer add-on version is found on GitHub.
-		speak_now(_("New version {new_version} is available, you have {current_version}.").format(
-			new_version=ver, current_version=ADDON_VERSION
-		))
+		if announce:
+			# Translators: Spoken when a newer add-on version is found on GitHub.
+			speak_now(_("New update available: {version}.").format(version=ver))
 
 		self._update_dialog_open = True
 		dlg = None

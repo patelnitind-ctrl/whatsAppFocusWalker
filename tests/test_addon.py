@@ -747,7 +747,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertTrue(os.path.isfile(dump_path))
 				with open(dump_path, encoding="utf-8") as f:
 					text = f.read()
-				self.assertIn("WhatsApp Focus Walker 0.9.15", text)
+				self.assertIn("WhatsApp Focus Walker 0.9.16", text)
 				self.assertIn("whatsapp.root", text)
 				self.assertIn("Chat row detected:", text)
 				self.assertIn("Settings: onOpenAction=do_nothing autoCheckUpdates=True showAllChats=True cacheTtlSeconds=5", text)
@@ -1706,19 +1706,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			{"tag_name": "v9.9.9-beta", "draft": True, "prerelease": True, "assets": []},
 			{"tag_name": "v0.9.4-beta", "draft": False, "prerelease": True, "assets": []},
 			{
-				"tag_name": "v0.9.16-beta",
+				"tag_name": "v0.9.17-beta",
 				"draft": False,
 				"prerelease": True,
-				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.16-beta",
+				"html_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.17-beta",
 				"assets": [{
-					"name": "whatsAppFocusWalker-0.9.16.nvda-addon",
-					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.16-beta/whatsAppFocusWalker-0.9.16.nvda-addon",
+					"name": "whatsAppFocusWalker-0.9.17.nvda-addon",
+					"browser_download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.17-beta/whatsAppFocusWalker-0.9.17.nvda-addon",
 				}],
 			},
 		]
 		rel = mod.parse_release_payload(payload)
 		self.assertIsNotNone(rel)
-		self.assertEqual(rel["version"], "v0.9.16-beta")
+		self.assertEqual(rel["version"], "v0.9.17-beta")
 
 		# Detailed fetch retries once on network error, falls back to /latest, and reports errors cleanly.
 		orig_fetch_json = mod._fetch_release_json
@@ -1732,7 +1732,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 
 			mod._fetch_release_json = _flaky
 			got, err = mod.fetch_latest_release_detailed(retry_delay=0.0)
-			self.assertEqual(got["version"], "v0.9.16-beta")
+			self.assertEqual(got["version"], "v0.9.17-beta")
 			self.assertEqual(err, "")
 			self.assertEqual(calls[0], mod.GITHUB_RELEASES_API)
 			self.assertEqual(calls[2], mod.GITHUB_LATEST_RELEASE_API)
@@ -1765,7 +1765,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(mod.load_update_state()["last_check"], 12345.0)
-				self.assertTrue(any("Could not check for updates: HTTP 403" in m for m in state["messages"]))
+				self.assertTrue(any("Could not check for updates. HTTP 403." in m for m in state["messages"]))
 				self.assertEqual(self.plugin._last_update_result, "error")
 				self.assertEqual(self.plugin._last_update_error, "HTTP 403")
 
@@ -1777,7 +1777,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertGreater(mod.load_update_state()["last_check"], 12345.0)
-				self.assertTrue(any(f"You are up to date, version {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertTrue(any(f"You have the latest version, {mod.ADDON_VERSION}." in m for m in state["messages"]))
 				self.assertEqual(self.plugin._last_update_result, "up_to_date")
 
 				# Update available even when dialog is already open
@@ -1789,8 +1789,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.plugin._update_dialog_open = False
-				self.assertTrue(any(f"New version v0.9.16-beta is available, you have {mod.ADDON_VERSION}" in m for m in state["messages"]))
-				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.16-beta")
+				self.assertEqual(state["messages"], ["New update available: v0.9.17-beta."])
+				self.assertEqual(self.plugin._last_update_remote_tag, "v0.9.17-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -2266,19 +2266,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 			orig_fetch_det = mod.fetch_latest_release_detailed
 			state_file = os.path.join(tmp, "state.json")
 			rel_13 = {
-				"version": "v0.9.16-beta",
-				"tag_name": "v0.9.16-beta",
-				"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.16-beta",
-				"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.16-beta/whatsAppFocusWalker-0.9.16.nvda-addon",
-				"asset_name": "whatsAppFocusWalker-0.9.16.nvda-addon",
+				"version": "v0.9.17-beta",
+				"tag_name": "v0.9.17-beta",
+				"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.17-beta",
+				"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.17-beta/whatsAppFocusWalker-0.9.17.nvda-addon",
+				"asset_name": "whatsAppFocusWalker-0.9.17.nvda-addon",
 				"notes": "Test release 13",
 			}
-			rel_14 = dict(rel_13, version="v0.9.17-beta", tag_name="v0.9.17-beta")
+			rel_14 = dict(rel_13, version="v0.9.18-beta", tag_name="v0.9.18-beta")
 			try:
 				mod._update_state_path = lambda: state_file
 				mod.save_update_state({"last_check": 0.0, "skipped_version": "", "notified_version": ""})
 
-				# First auto-check announces v0.9.16-beta and persists notified_version.
+				# First auto-check announces v0.9.17-beta and persists notified_version.
 				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_13, "")
 				state["messages"].clear()
 				state["browseable"].clear()
@@ -2288,10 +2288,10 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.16-beta", state["messages"][0])
-				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.16-beta")
+				self.assertIn("v0.9.17-beta", state["messages"][0])
+				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.17-beta")
 
-				# Second auto-check for the same v0.9.16-beta stays completely silent.
+				# Second auto-check for the same v0.9.17-beta stays completely silent.
 				state["messages"].clear()
 				state["browseable"].clear()
 				self.plugin._update_worker(manual=False)
@@ -2301,19 +2301,19 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				self.assertEqual(state["messages"], [])
 				self.assertEqual(state["browseable"], [])
 
-				# Manual check still reports v0.9.16-beta even after it was auto-notified.
+				# Manual check still reports v0.9.17-beta even after it was auto-notified.
 				state["messages"].clear()
 				self.plugin._update_worker(manual=True)
 				while state["call_later"]:
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.16-beta", state["messages"][0])
+				self.assertIn("v0.9.17-beta", state["messages"][0])
 
 				# Skipped version still suppresses auto-check.
 				st = mod.load_update_state()
-				st["skipped_version"] = "v0.9.17-beta"
-				st["notified_version"] = "v0.9.16-beta"
+				st["skipped_version"] = "v0.9.18-beta"
+				st["notified_version"] = "v0.9.17-beta"
 				mod.save_update_state(st)
 				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_14, "")
 				state["messages"].clear()
@@ -2332,8 +2332,8 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 					_d, fn, args, kw = state["call_later"].pop(0)
 					fn(*args, **kw)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.17-beta", state["messages"][0])
-				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.17-beta")
+				self.assertIn("v0.9.18-beta", state["messages"][0])
+				self.assertEqual(mod.load_update_state()["notified_version"], "v0.9.18-beta")
 			finally:
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
@@ -2349,11 +2349,11 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 		self.assertEqual(mod.UPDATE_DIALOG_DELAY_MS, 500)
 
 		rel = {
-			"version": "v0.9.16-beta",
-			"tag_name": "v0.9.16-beta",
-			"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.16-beta",
-			"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.16-beta/whatsAppFocusWalker-0.9.16.nvda-addon",
-			"asset_name": "whatsAppFocusWalker-0.9.16.nvda-addon",
+			"version": "v0.9.17-beta",
+			"tag_name": "v0.9.17-beta",
+			"release_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/v0.9.17-beta",
+			"download_url": "https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/v0.9.17-beta/whatsAppFocusWalker-0.9.17.nvda-addon",
+			"asset_name": "whatsAppFocusWalker-0.9.17.nvda-addon",
 			"notes": "Fix NVDA crash on update check",
 		}
 		orig_wx = mod.wx
@@ -2480,9 +2480,10 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				state["messages"].clear()
 				state["browseable"].clear()
 				self.plugin._update_worker(manual=True)
-				self.assertEqual(len(state["call_later"]), 1)
-				_d, sched_fn, s_args, s_kw = state["call_later"].pop(0)
-				sched_fn(*s_args, **s_kw)
+				self.assertEqual(len(state["call_later"]), 2)
+				while state["call_later"]:
+					_d, cb_fn, cb_args, cb_kw = state["call_later"].pop(0)
+					cb_fn(*cb_args, **cb_kw)
 				self.assertEqual(len(wx_timers), 1)
 				self.assertEqual(wx_timers[0].delay, 500)
 
@@ -2491,7 +2492,7 @@ class TestWhatsAppFocusWalker(unittest.TestCase):
 				wx_timers[0].fn(*wx_timers[0].args, **wx_timers[0].kwargs)
 				self.assertEqual(len(created_dialogs), 0)
 				self.assertEqual(len(state["messages"]), 1)
-				self.assertIn("v0.9.16-beta", state["messages"][0])
+				self.assertIn("v0.9.17-beta", state["messages"][0])
 				self.assertEqual(len(state["browseable"]), 1)
 				self.assertIn("Fix NVDA crash on update check", state["browseable"][0][1])
 				self.assertIn(rel["download_url"], state["browseable"][0][1])
@@ -3341,7 +3342,7 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 
 
 	def test_release_without_addon_asset_offers_no_update_and_with_asset_offers_download(self):
-		new_tag = "v0.9.16-beta"
+		new_tag = "v0.9.17-beta"
 		no_asset_release = {
 			"tag_name": new_tag,
 			"name": f"WhatsApp Focus Walker {new_tag}",
@@ -3354,8 +3355,8 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 		unsafe_asset_release = dict(
 			no_asset_release,
 			assets=[{
-				"name": "whatsAppFocusWalker-0.9.16.nvda-addon",
-				"browser_download_url": "https://evil.example.com/whatsAppFocusWalker-0.9.16.nvda-addon",
+				"name": "whatsAppFocusWalker-0.9.17.nvda-addon",
+				"browser_download_url": "https://evil.example.com/whatsAppFocusWalker-0.9.17.nvda-addon",
 			}],
 		)
 		current_with_asset = {
@@ -3373,8 +3374,8 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 		with_asset_release = dict(
 			no_asset_release,
 			assets=[{
-				"name": "whatsAppFocusWalker-0.9.16.nvda-addon",
-				"browser_download_url": f"https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/{new_tag}/whatsAppFocusWalker-0.9.16.nvda-addon",
+				"name": "whatsAppFocusWalker-0.9.17.nvda-addon",
+				"browser_download_url": f"https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/{new_tag}/whatsAppFocusWalker-0.9.17.nvda-addon",
 			}],
 		)
 
@@ -3465,8 +3466,8 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 				self.assertIsNone(mod.parse_release_payload(unsafe_asset_release))
 				self.assertTrue(any(new_tag in m and ".nvda-addon" in m for m in logs))
 
-				# 3. Release list with assetless v0.9.16-beta above current v0.9.15-beta -> offers NO update,
-				#    shows NO dialog, and does NOT mark v0.9.16-beta as seen.
+				# 3. Release list with assetless v0.9.17-beta above current v0.9.16-beta -> offers NO update,
+				#    shows NO dialog, and does NOT mark v0.9.17-beta as seen.
 				logs.clear()
 				parsed_gap = mod.parse_release_payload([no_asset_release, current_with_asset])
 				self.assertIsNotNone(parsed_gap)
@@ -3484,7 +3485,7 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 				self.assertEqual(self.plugin._last_update_result, "up_to_date")
 				self.assertEqual(created_dialogs, [])
 				self.assertEqual(mod.load_update_state()["notified_version"], "")
-				self.assertTrue(any(f"You are up to date, version {mod.ADDON_VERSION}" in m for m in state["messages"]))
+				self.assertTrue(any(f"You have the latest version, {mod.ADDON_VERSION}." in m for m in state["messages"]))
 
 				# 4. Direct guard: calling _show_update_notification on a dict without an asset shows no dialog
 				#    and does not mark notified_version.
@@ -3504,7 +3505,7 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 				parsed_ready = mod.parse_release_payload([with_asset_release, current_with_asset])
 				self.assertIsNotNone(parsed_ready)
 				self.assertEqual(parsed_ready["version"], new_tag)
-				self.assertEqual(parsed_ready["asset_name"], "whatsAppFocusWalker-0.9.16.nvda-addon")
+				self.assertEqual(parsed_ready["asset_name"], "whatsAppFocusWalker-0.9.17.nvda-addon")
 
 				state["messages"].clear()
 				state["call_later"].clear()
@@ -3520,7 +3521,7 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 				self.assertTrue(any("Download && Install" in b.label for b in created_dialogs[0].buttons))
 				self.assertFalse(any("Open Download Page" in b.label for b in created_dialogs[0].buttons))
 				self.assertEqual(len(dl_calls), 1)
-				self.assertEqual(dl_calls[0]["asset_name"], "whatsAppFocusWalker-0.9.16.nvda-addon")
+				self.assertEqual(dl_calls[0]["asset_name"], "whatsAppFocusWalker-0.9.17.nvda-addon")
 				self.assertEqual(mod.load_update_state()["notified_version"], new_tag)
 			finally:
 				mod.log = orig_log
@@ -3529,6 +3530,145 @@ class TestStoreBuildSupportAndDump(unittest.TestCase):
 				mod._update_state_path = orig_state_path
 				mod.fetch_latest_release_detailed = orig_fetch_det
 				self.plugin._download_and_open_update = orig_download
+
+
+	def test_manual_update_check_always_speaks_exactly_one_outcome_including_concurrent(self):
+		new_tag = "v0.9.17-beta"
+		rel_newer = {
+			"version": new_tag,
+			"tag_name": new_tag,
+			"release_url": f"https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/tag/{new_tag}",
+			"download_url": f"https://github.com/patelnitind-ctrl/whatsAppFocusWalker/releases/download/{new_tag}/whatsAppFocusWalker-0.9.17.nvda-addon",
+			"asset_name": "whatsAppFocusWalker-0.9.17.nvda-addon",
+			"notes": "Update notes",
+		}
+		rel_same = dict(rel_newer, version=f"v{mod.ADDON_VERSION}-beta", tag_name=f"v{mod.ADDON_VERSION}-beta")
+
+		orig_state_path = mod._update_state_path
+		orig_fetch_det = mod.fetch_latest_release_detailed
+		orig_wx = mod.wx
+		orig_gui = mod.gui
+
+		def _drain():
+			while state["call_later"]:
+				_d, fn, args, kw = state["call_later"].pop(0)
+				fn(*args, **kw)
+
+		# Focus sits in another app (Notepad) to confirm results still speak via core.callLater + speak_now.
+		state["fg"] = FakeObj(FakeRole.WINDOW, "Untitled - Notepad", app="notepad")
+		state["focus"] = state["fg"]
+
+		with tempfile.TemporaryDirectory() as tmp:
+			state_file = os.path.join(tmp, "updates.json")
+			try:
+				mod._update_state_path = lambda: state_file
+				mod.save_update_state({"last_check": 0.0, "skipped_version": "", "notified_version": ""})
+				mod.wx = None
+				mod.gui = None
+
+				# 1. No newer release -> exactly one spoken outcome line.
+				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_same, "")
+				state["messages"].clear()
+				state["call_later"].clear()
+				self.plugin._update_worker(manual=True)
+				self.assertTrue(len(state["call_later"]) >= 1)
+				_drain()
+				self.assertEqual(state["messages"], [f"You have the latest version, {mod.ADDON_VERSION}."])
+
+				# 2. Newer release found -> exactly one spoken outcome line (dialog/browseable does not repeat it).
+				mod.fetch_latest_release_detailed = lambda *a, **kw: (rel_newer, "")
+				state["messages"].clear()
+				state["browseable"].clear()
+				state["call_later"].clear()
+				self.plugin._update_worker(manual=True)
+				_drain()
+				self.assertEqual(state["messages"], [f"New update available: {new_tag}."])
+				self.assertEqual(len(state["browseable"]), 1)
+
+				# 3. Check failed -> exactly one spoken outcome line with short reason.
+				mod.fetch_latest_release_detailed = lambda *a, **kw: (None, "HTTP 503")
+				state["messages"].clear()
+				state["call_later"].clear()
+				self.plugin._update_worker(manual=True)
+				_drain()
+				self.assertEqual(state["messages"], ["Could not check for updates. HTTP 503."])
+
+				# 4. Unexpected exception inside worker -> never silent.
+				def _boom(*a, **kw):
+					raise RuntimeError("boom")
+				mod.fetch_latest_release_detailed = _boom
+				state["messages"].clear()
+				state["call_later"].clear()
+				self.plugin._update_worker(manual=True)
+				_drain()
+				self.assertEqual(state["messages"], ["Could not check for updates. RuntimeError."])
+
+				# 5. Concurrent manual check while an auto-check is already running still speaks the result.
+				started = threading.Event()
+				release_gate = threading.Event()
+
+				def _slow_fetch(*a, **kw):
+					started.set()
+					release_gate.wait(timeout=3)
+					return rel_same, ""
+
+				mod.fetch_latest_release_detailed = _slow_fetch
+				state["messages"].clear()
+				state["call_later"].clear()
+				self.plugin.start_update_check(manual=False)
+				self.assertTrue(started.wait(timeout=2))
+				self.plugin.start_update_check(manual=True)
+				release_gate.set()
+				self.plugin._update_thread.join(timeout=3)
+				_drain()
+				self.assertEqual(
+					state["messages"],
+					["Checking for updates.", f"You have the latest version, {mod.ADDON_VERSION}."],
+				)
+
+				# 6. Verify Tools menu check-for-updates entry exists and calls start_update_check(manual=True).
+				menu_items = []
+				bindings = []
+
+				class _FakeMenu:
+					def Append(self, id_, label, help_text=""):
+						item = (label, help_text)
+						menu_items.append(item)
+						return item
+					def AppendSeparator(self):
+						pass
+					def AppendSubMenu(self, submenu, label):
+						return (label, submenu)
+					def Remove(self, item):
+						pass
+
+				class _FakeTray:
+					def __init__(self):
+						self.toolsMenu = _FakeMenu()
+					def Bind(self, evt, handler, item=None):
+						bindings.append((item, handler))
+
+				tray = _FakeTray()
+				mod.wx = types.SimpleNamespace(ID_ANY=-1, EVT_MENU=1, Menu=_FakeMenu)
+				mod.gui = types.SimpleNamespace(mainFrame=types.SimpleNamespace(sysTrayIcon=tray))
+				self.plugin._install_tools_menu()
+				update_items = [it for it in menu_items if "Check for" in it[0] and "updates" in it[0]]
+				self.assertEqual(len(update_items), 1)
+				matched_handlers = [h for it, h in bindings if it == update_items[0]]
+				self.assertEqual(len(matched_handlers), 1)
+				called_manual = []
+				orig_start = self.plugin.start_update_check
+				try:
+					self.plugin.start_update_check = lambda manual=False, attempt=1: called_manual.append(manual)
+					matched_handlers[0](None)
+				finally:
+					self.plugin.start_update_check = orig_start
+				self.assertEqual(called_manual, [True])
+			finally:
+				mod._update_state_path = orig_state_path
+				mod.fetch_latest_release_detailed = orig_fetch_det
+				mod.wx = orig_wx
+				mod.gui = orig_gui
 
 
 if __name__ == "__main__":
